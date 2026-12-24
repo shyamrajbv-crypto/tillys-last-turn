@@ -388,7 +388,7 @@ Mat material(vec3 p, vec3 n, float id) {
 vec3 sky(vec3 d) {
   vec3 nite = mix(vec3(.030, .062, .13), vec3(.012, .022, .055), smoothstep(-.4, .9, d.y));
   float tw = max(dot(d, normalize(vec3(0., .10, -1.))), 0.);
-  nite += WARM2 * uTownAmb * (.10 + .55 * pow(tw, 8.));
+  nite += WARM2 * uTownAmb * .015 * pow(tw, 10.);
   vec3 sd = normalize(vec3(-.58, .40, .70));
   float sa = max(dot(d, sd), 0.);
   vec3 day = mix(vec3(.95, .55, .30), vec3(.22, .36, .62), smoothstep(.0, .8, d.y));

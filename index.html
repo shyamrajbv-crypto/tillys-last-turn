@@ -66,15 +66,15 @@ void main() {
       if (m.rough > .1) sum += k * min(light * seen * max(face, 0.) * m.wet * g * g / (3.1416 * v * v) * .3, vec3(8));
     }
 
-    // the cold moon from above-left, the town's fill, and the first sun (direct on the seen surface)
+    // the cold moon from above-left, a little warm spill from the town, and the first sun
     if (bounce == 0) {
       vec3 md = normalize(vec3(-.32, .72, .62));
       float mf = max(dot(n, md), 0.);
       float mseen = mf > 0. ? shadow(p + n * .015, p + n * .015 + md * 7.) : 0.;
-      sum += k * m.color * COLD * (mf * .55 * mseen + .10 + .12 * max(dot(n, vec3(0, 1, 0)), 0.)) * (.90 + .10 * uDawn);
+      sum += k * m.color * COLD * (mf * .62 * mseen + .16 + .12 * max(dot(n, vec3(0, 1, 0)), 0.)) * (.92 + .08 * uDawn);
       vec3 townDir = normalize(vec3(0., .30, -1.));
       float tw = max(dot(n, -townDir), 0.) * .7 + .3;
-      sum += k * m.color * WARM2 * uTownAmb * (.22 * tw + .08);
+      sum += k * m.color * WARM2 * uTownAmb * (.08 * tw + .025);
       if (uDawn > .001) {
         vec3 sd = normalize(vec3(-.58, .40, .70));
         float df = max(dot(n, sd), 0.);
