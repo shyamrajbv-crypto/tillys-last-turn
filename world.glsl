@@ -188,11 +188,11 @@ Mat townMat(vec3 p, vec3 n) {
   float bmask = smoothstep(top + .015, top - .015, y);
   float brick = noise(vec2(x * 26., y * 26.)) * .5 + noise(vec2(x * 71., y * 7.)) * .5;
   float roof = smoothstep(top + .035, top - .01, y) * smoothstep(top - .16, top - .035, y);
-  vec3 wall = mix(vec3(.040, .058, .098), vec3(.082, .102, .150), hgt) * (.62 + .42 * brick);
+  vec3 wall = mix(vec3(.048, .070, .118), vec3(.094, .118, .170), hgt) * (.64 + .42 * brick);
   wall *= .72 + .38 * smoothstep(-1.25, 1.2, y);
-  wall += COLD * roof * .42;
+  wall += COLD * roof * .52;
   // sky behind the roofs: a little lighter near the horizon so the dark roofs read
-  vec3 skyc = mix(vec3(.050, .086, .165), vec3(.010, .022, .060), smoothstep(-1.1, 4.4, y));
+  vec3 skyc = mix(vec3(.058, .096, .180), vec3(.010, .022, .060), smoothstep(-1.1, 4.4, y));
   vec2 sc = floor(vec2(x, y) * 22.); float star = step(.992, hash(sc)) * smoothstep(.3, .8, fract(x * 22.)) * smoothstep(.3, .8, fract(y * 22.));
   skyc += vec3(.65, .78, 1.) * star * (.35 + .3 * noise(vec2(x * 3., y * 3. + uTime * .1))) * (1. - uDawn);
   vec3 dawnc = mix(vec3(.34, .17, .16), vec3(.98, .52, .27), smoothstep(2.8, -1.2, y));
@@ -210,7 +210,8 @@ Mat townMat(vec3 p, vec3 n) {
   float onNight = step(uTownDark, wh * .94 + .025);
   float onDawn = smoothstep(w2, w2 + .045, uRelight);
   float lit = mix(onNight, onDawn, step(.001, uRelight));
-  float win = inside * edge * bmask;
+  float under = smoothstep(-.30, -.95, y);
+  float win = inside * edge * bmask * (1. - .95 * under);
   vec3 wc = mix(vec3(1., .50, .16), vec3(1., .80, .46), wh);
   float bright = 1.3 + 1.5 * uRelight + .15 * sin(uTime * 1.7 + wh * 30.) * (1. - step(.01, uRelight) * .5);
   em += win * lit * wc * bright;
@@ -220,6 +221,7 @@ Mat townMat(vec3 p, vec3 n) {
   col += COLD * sill * .16 * (1. - uDawn * .7);
   // a soft warm haze around the lit windows
   col += win * lit * vec3(.35, .16, .05) * .5;
+  col = mix(col, vec3(.018, .028, .050), under * .9); em *= 1. - under * .96;
   m.color = col; m.emit = em; m.rough = .8;
   return m;
 }
