@@ -71,7 +71,9 @@ def browser_candidates():
 
 
 with sync_playwright() as p:
-    if cpu and sys.platform != "android":
+    if os.environ.get("PW_CPU_ARGS"):
+        args = os.environ["PW_CPU_ARGS"].split()
+    elif cpu and sys.platform != "android":
         args = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog",
                 "--enable-webgl", "--ignore-gpu-blocklist", "--disable-dev-shm-usage"]
     elif sys.platform == "android":
@@ -86,9 +88,10 @@ with sync_playwright() as p:
     args += os.environ.get("PW_EXTRA_ARGS", "").split()
     b = None
     errs = []
+    headless = os.environ.get("PW_HEADLESS", "1") != "0"
     for cand in browser_candidates():
         try:
-            b = p.chromium.launch(headless=True, args=args, **cand)
+            b = p.chromium.launch(headless=headless, args=args, **cand)
             break
         except Exception as e:
             errs.append(f"{cand}: {str(e).splitlines()[0][:200]}")
