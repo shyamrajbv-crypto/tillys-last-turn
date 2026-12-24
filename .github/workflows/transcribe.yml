@@ -1,0 +1,43 @@
+name: Transcribe voice
+
+on:
+  workflow_dispatch:
+    inputs:
+      audio:
+        description: "Audio file in the repo"
+        default: "voice.wav"
+      model:
+        description: "faster-whisper model"
+        default: "small.en"
+
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install faster-whisper
+        run: pip install faster-whisper
+      - name: Transcribe with word timestamps
+        env:
+          WHISPER_MODEL: ${{ inputs.model }}
+        run: python scripts/transcribe.py "${{ inputs.audio }}" voice
+      - name: Show word timings
+        run: python - <<'PY'
+          import json
+          w=json.load(open('voice.words.json'))
+          for i in range(0,len(w),8):
+              print('  '.join(f"{x['w']}@{x['s']:.2f}" for x in w[i:i+8]))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-words
+          path: |
+            voice.words.json
+            voice.transcript.txt
+          if-no-files-found: error
+          retention-days: 14
