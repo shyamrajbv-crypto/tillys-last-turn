@@ -145,7 +145,7 @@ export function start(ground, words) {
   const crankAngle = t => CRANK_A0 + (CRANK_A1 - CRANK_A0) * ease(t, T.turns - .06, T.snaps - .07);
   const crankHandle = t => plus(HUB, [Math.cos(crankAngle(t)) * CRANK_R, Math.sin(crankAngle(t)) * CRANK_R, 0]);
   const SNAP_T = T.snaps - .01, BP0 = plus(HUB, [Math.cos(CRANK_A1) * CRANK_R, Math.sin(CRANK_A1) * CRANK_R, 0]);
-  const BV = [.42, 1.55, .42], BLAND = .675;
+  const BV = [-.62, 1.48, .98], BLAND = .675;
   const brokenPos = t => {
     if (t < SNAP_T) return BP0;
     const s = t - SNAP_T;
@@ -299,8 +299,8 @@ export function start(ground, words) {
     [40.3,  .52, 1.64, 3.75,  0.10, 2.10, -0.88, 1.82],
     [41.3,  .40, 1.58, 3.40,  0.08, 1.76, -0.55, 1.93],
     [42.6,  .22, 1.32, 2.50,  0.04, 1.14,  0.07, 2.13],
-    [44.2,  .10, 1.45, 3.25,  0.00, 1.30, -0.45, 2.03],
-    [45.2,  .04, 1.53, 3.85, -0.02, 1.40, -0.72, 1.99],
+    [44.2,  .08, 1.43, 3.42,  0.00, 1.30, -0.52, 2.03],
+    [45.2,  .03, 1.53, 3.95, -0.02, 1.42, -0.76, 1.99],
     [46.6,  .00, 1.59, 4.45, -0.02, 1.55, -0.88, 1.96],
     [48.1,  .00, 1.64, 4.85,  0.00, 1.62, -0.95, 1.94],
     [49.4, -.02, 1.50, 3.75,  0.00, 1.48, -0.55, 2.00],

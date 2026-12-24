@@ -154,7 +154,7 @@ vec2 map(vec3 p) {
   if (kb < .15) add(r, sdKeyB(kq) * .85, KEY); else r.x = min(r.x, kb);
 
   // crank: the hub set in the clock wall, the axle behind it, the arm and its red grip, and the piece that snaps off
-  float hub = max(length(p.xy - uCrankHub.xy) - .155, abs(p.z - uCrankHub.z) - .078) * .85;
+  float hub = max(length(p.xy - uCrankHub.xy) - .134, abs(p.z - uCrankHub.z) - .072) * .85;
   add(r, hub, HUB);
   add(r, stick(p, uCrankHub, uCrankHub + vec3(.18, .35, -2.65), .056, .105) * .9, HUB);
   if (uCrankOn > .01) {
@@ -184,12 +184,15 @@ Mat townMat(vec3 p, vec3 n) {
   float x = p.x, y = p.y;
   // narrow crooked rooftops, built from columns
   float bw = .31, bx = (x + 5.0) / bw, bi = floor(bx), fx = fract(bx);
-  float hgt = hash(vec2(bi, 13.)), top = -1.32 + 2.25 * hgt + .20 * (1. - abs(fx * 2. - 1.));
+  float hgt = hash(vec2(bi, 13.)), top = -1.28 + 3.20 * (hgt * hgt * .58 + hgt * .42) + .24 * (1. - abs(fx * 2. - 1.));
   float bmask = smoothstep(top + .015, top - .015, y);
   float brick = noise(vec2(x * 26., y * 26.)) * .5 + noise(vec2(x * 71., y * 7.)) * .5;
-  vec3 wall = mix(vec3(.035, .050, .078), vec3(.075, .090, .125), hgt) * (.65 + .35 * brick);
-  // sky behind the roofs
-  vec3 skyc = mix(vec3(.035, .065, .14), vec3(.010, .020, .055), smoothstep(-1.0, 3.8, y));
+  float roof = smoothstep(top + .035, top - .01, y) * smoothstep(top - .16, top - .035, y);
+  vec3 wall = mix(vec3(.040, .058, .098), vec3(.082, .102, .150), hgt) * (.62 + .42 * brick);
+  wall *= .72 + .38 * smoothstep(-1.25, 1.2, y);
+  wall += COLD * roof * .42;
+  // sky behind the roofs: a little lighter near the horizon so the dark roofs read
+  vec3 skyc = mix(vec3(.050, .086, .165), vec3(.010, .022, .060), smoothstep(-1.1, 4.4, y));
   vec2 sc = floor(vec2(x, y) * 22.); float star = step(.992, hash(sc)) * smoothstep(.3, .8, fract(x * 22.)) * smoothstep(.3, .8, fract(y * 22.));
   skyc += vec3(.65, .78, 1.) * star * (.35 + .3 * noise(vec2(x * 3., y * 3. + uTime * .1))) * (1. - uDawn);
   vec3 dawnc = mix(vec3(.34, .17, .16), vec3(.98, .52, .27), smoothstep(2.8, -1.2, y));
@@ -211,7 +214,10 @@ Mat townMat(vec3 p, vec3 n) {
   vec3 wc = mix(vec3(1., .50, .16), vec3(1., .80, .46), wh);
   float bright = 1.3 + 1.5 * uRelight + .15 * sin(uTime * 1.7 + wh * 30.) * (1. - step(.01, uRelight) * .5);
   em += win * lit * wc * bright;
-  col = mix(col, vec3(.018, .022, .034), win * bmask);
+  col = mix(col, vec3(.010, .014, .028), win * bmask);
+  // faint sills catch the cold moonlight, even when every room is dark
+  float sill = smoothstep(.02, .0, abs(fw.y - .25)) * smoothstep(.18, .30, fw.x) * smoothstep(.82, .70, fw.x) * edge * bmask;
+  col += COLD * sill * .16 * (1. - uDawn * .7);
   // a soft warm haze around the lit windows
   col += win * lit * vec3(.35, .16, .05) * .5;
   m.color = col; m.emit = em; m.rough = .8;
@@ -358,16 +364,16 @@ Mat material(vec3 p, vec3 n, float id) {
     m.emit = WARM * (.05 + .10 * grip) * (.4 + .6 * uGlow);
   } else if (id == HUB) {
     vec2 hq = p.xy - uCrankHub.xy; float rr = length(hq), sq = max(abs(hq.x), abs(hq.y));
-    float rim = smoothstep(.100, .122, rr) * smoothstep(.158, .148, rr);
-    float edge = smoothstep(.050, .064, sq) * smoothstep(.086, .070, sq);
-    float front = smoothstep(.11, .05, abs(p.z - uCrankHub.z));
-    vec3 iron = mix(vec3(.050, .040, .034), vec3(.16, .115, .075), noise(p * 28.));
-    vec3 brass = mix(vec3(.48, .28, .070), vec3(.92, .64, .22), noise(p * 23.));
+    float rim = smoothstep(.084, .100, rr) * smoothstep(.139, .131, rr);
+    float edge = smoothstep(.040, .050, sq) * smoothstep(.070, .058, sq);
+    float front = smoothstep(.10, .045, abs(p.z - uCrankHub.z));
+    vec3 iron = mix(vec3(.040, .032, .028), vec3(.135, .100, .068), noise(p * 28.));
+    vec3 brass = mix(vec3(.38, .22, .060), vec3(.80, .54, .17), noise(p * 23.));
     vec3 col = mix(iron, brass, rim);
-    float socket = smoothstep(.082, .050, sq) * front;
-    col = mix(col, vec3(.010, .008, .010), socket);
-    m.color = col; m.rough = .26; m.wet = .07;
-    m.emit = WARM * (.030 + .12 * rim + .22 * edge + .35 * socket) * (.35 + .65 * uGlow);
+    float socket = smoothstep(.060, .040, sq) * front;
+    col = mix(col, vec3(.008, .007, .009), socket);
+    m.color = col; m.rough = .27; m.wet = .07;
+    m.emit = WARM * (.018 + .055 * rim + .06 * edge + .05 * socket) * (.35 + .65 * uGlow);
   } else if (id == ARM) {
     float hd = min(length(p - uHandL), length(p - uHandR));
     m.color = mix(vec3(.38, .20, .10), vec3(.83, .69, .50), smoothstep(.16, .06, hd)) * (.85 + .25 * noise(p * 24.));
