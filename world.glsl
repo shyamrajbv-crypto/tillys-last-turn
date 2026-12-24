@@ -21,7 +21,7 @@ uniform vec2 uGaze;                 // left-right, up-down, in radians
 const float FOG = .030;
 const vec3 WARM = vec3(1., .50, .17), WARM2 = vec3(1., .74, .42), COLD = vec3(.18, .34, .58), DAWN = vec3(1., .66, .36);
 const float STAGE = 1., TOWN = 2., CLOCK = 3., RIM = 4., HAND = 5., GEAR = 6., BODY = 7., HEAD = 8., EARIN = 9.,
-            EYE = 10., NOSE = 11., SCARF = 12., FOOT = 13., TAIL = 14., KEY = 15., CRANK = 16., ARM = 17., BROKEN = 18.;
+            EYE = 10., NOSE = 11., SCARF = 12., FOOT = 13., TAIL = 14., KEY = 15., CRANK = 16., ARM = 17., BROKEN = 18., HUB = 19.;
 const vec3 CLKP = vec3(0., 3.22, -3.08);
 const vec3 GEAR_A = vec3(-1.04, 1.42, -1.72), GEAR_B = vec3(1.06, 2.12, -2.04);
 const float TOWNZ = -4.90;
@@ -153,19 +153,18 @@ vec2 map(vec3 p) {
   vec3 kq = (p - uKeyPos) * uKeyRot; float kb = length(kq) - .55;
   if (kb < .15) add(r, sdKeyB(kq) * .85, KEY); else r.x = min(r.x, kb);
 
-  // crank: hub, arm and handle, and the piece that snaps off
-  float hub = max(length((p - uCrankHub).xy) - .115, abs(p.z - uCrankHub.z) - .075) * .85;
-  add(r, hub, CRANK);
+  // crank: the hub set in the clock wall, the axle behind it, the arm and its red grip, and the piece that snaps off
+  float hub = max(length(p.xy - uCrankHub.xy) - .155, abs(p.z - uCrankHub.z) - .078) * .85;
+  add(r, hub, HUB);
+  add(r, stick(p, uCrankHub, uCrankHub + vec3(.18, .35, -2.65), .056, .105) * .9, HUB);
   if (uCrankOn > .01) {
-    vec3 ha = p - uCrankHub;
-    float arm = max(stick(p, uCrankHub, uCrankHandle, .048, .040) - mix(.055, 0., uCrankOn) * 0., 0.);
-    add(r, stick(p, uCrankHub, uCrankHandle, .046, .040) * .9, CRANK);
-    add(r, length(p - uCrankHandle) - .082, CRANK);
+    add(r, stick(p, uCrankHub, uCrankHandle, .062, .048) * .9, CRANK);
+    add(r, length(p - uCrankHandle) - .098, CRANK);
   }
   if (uSnap > .01) {
-    vec3 bq = (p - uBrokenPos) * uBrokenRot; float bb = length(bq) - .36;
+    vec3 bq = (p - uBrokenPos) * uBrokenRot; float bb = length(bq) - .38;
     if (bb < .15) {
-      float piece = min(length(bq) - .080, stick(bq, vec3(0., -.02, 0.), vec3(0., -.22, 0.), .050, .040));
+      float piece = min(length(bq) - .094, stick(bq, vec3(0., -.025, 0.), vec3(0., -.24, 0.), .050, .040) * .9);
       add(r, piece, BROKEN);
     } else r.x = min(r.x, bb);
   }
@@ -344,9 +343,31 @@ Mat material(vec3 p, vec3 n, float id) {
     float pulse = .82 + .18 * sin(uTime * 5.5);
     vec3 warmE = mix(WARM, WARM2, smoothstep(0., .3, q.z)) * (.75 + .45 * pulse);
     m.emit = mix(warmE, vec3(.86, .95, 1.) * 1.35, gemT) * uGlow * (1.0 + .7 * gemT);
-  } else if (id == CRANK || id == BROKEN) {
-    m.color = mix(vec3(.20, .13, .06), vec3(.46, .31, .12), noise(p * 20.)); m.rough = .3; m.wet = .05;
-    m.emit = WARM * .03 * uGlow;
+  } else if (id == CRANK) {
+    float grip = smoothstep(.112, .074, length(p - uCrankHandle));
+    vec3 brass = mix(vec3(.40, .23, .065), vec3(.90, .62, .20), noise(p * 26.));
+    vec3 red = mix(vec3(.42, .055, .028), vec3(.88, .19, .060), noise(p * 38.));
+    m.color = mix(brass, red, grip); m.rough = .27; m.wet = .07;
+    m.emit = WARM * (.05 + .09 * grip) * (.4 + .6 * uGlow);
+  } else if (id == BROKEN) {
+    vec3 bq = (p - uBrokenPos) * uBrokenRot;
+    float grip = smoothstep(.122, .074, length(bq));
+    vec3 brass = mix(vec3(.40, .23, .065), vec3(.90, .62, .20), noise(p * 26.));
+    vec3 red = mix(vec3(.42, .055, .028), vec3(.88, .19, .060), noise(p * 38.));
+    m.color = mix(brass, red, grip); m.rough = .27; m.wet = .07;
+    m.emit = WARM * (.05 + .10 * grip) * (.4 + .6 * uGlow);
+  } else if (id == HUB) {
+    vec2 hq = p.xy - uCrankHub.xy; float rr = length(hq), sq = max(abs(hq.x), abs(hq.y));
+    float rim = smoothstep(.100, .122, rr) * smoothstep(.158, .148, rr);
+    float edge = smoothstep(.050, .064, sq) * smoothstep(.086, .070, sq);
+    float front = smoothstep(.11, .05, abs(p.z - uCrankHub.z));
+    vec3 iron = mix(vec3(.050, .040, .034), vec3(.16, .115, .075), noise(p * 28.));
+    vec3 brass = mix(vec3(.48, .28, .070), vec3(.92, .64, .22), noise(p * 23.));
+    vec3 col = mix(iron, brass, rim);
+    float socket = smoothstep(.082, .050, sq) * front;
+    col = mix(col, vec3(.010, .008, .010), socket);
+    m.color = col; m.rough = .26; m.wet = .07;
+    m.emit = WARM * (.030 + .12 * rim + .22 * edge + .35 * socket) * (.35 + .65 * uGlow);
   } else if (id == ARM) {
     float hd = min(length(p - uHandL), length(p - uHandR));
     m.color = mix(vec3(.38, .20, .10), vec3(.83, .69, .50), smoothstep(.16, .06, hd)) * (.85 + .25 * noise(p * 24.));
