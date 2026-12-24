@@ -1,24 +1,30 @@
-// world.glsl: HOW THINGS LOOK. Nothing in here decides when something moves: story.js does.
-// The camera in index.html calls six things from this file. Keep their names, replace everything inside:
-//   ground(xz)       height of the ground. story.js reads it too, so feet always stand on it
+// world.glsl: HOW "Tilly's Last Turn" LOOKS. Every thing is drawn by this code.
+// The camera in index.html calls six things from this file:
+//   ground(xz)       height of the stage floor (story.js reads it too)
 //   map(p)           distance to the nearest thing, and which thing it is
-//   material(p,n,id) colour, wetness and light of that thing
-//   sky(d)           the cold light from far away, and the colour of the fog
-//   lampColor()      the one warm light. Its place is uLight
-//   sparks(o,d,t)    small lights in the air
-// It also uses hash(), struct Mat and gShadow (true while it asks "does the lamp reach this point?").
-// Every number that story.js returns in pose() arrives here as a uniform with a "u" in front: glow -> uGlow.
+//   material(p,n,id) colour, roughness, light of that thing
+//   sky(d)           cold light from far away, and the fog colour
+//   lampColor()      the one warm light (Tilly's clockwork key). Its place is uLight
+//   sparks(o,d,t)    dust and tiny lights in the air
+// Every value story.js returns in pose() arrives here as a uniform with a "u" in front.
 
-uniform float uTime, uGlow, uBloom, uWake;
-uniform vec3 uLight, uBodyPos, uHeadPos, uFootL, uFootR, uHandL, uHandR, uLeafB, uLeafC;
-uniform mat3 uBody, uHead, uFootLTurn, uFootRTurn;
-uniform vec4 uDrop, uFace;      // uFace = open, sad, happy, bright
-uniform vec2 uGaze;             // where he looks: left-right, up-down, in radians
+uniform float uTime, uGlow, uExpose, uBloom, uWake;
+uniform float uFrost, uSnap, uTownDark, uRelight, uTownAmb, uDawn, uChime;
+uniform float uKeyInBack, uHeart, uClockGlow, uScarf, uTail;
+uniform float uHourAng, uMinAng, uGearA, uGearB, uCrankOn;
+uniform vec3 uLight, uKeyPos, uBodyPos, uHeadPos, uShoulderL, uShoulderR, uHandL, uHandR;
+uniform vec3 uFootL, uFootR, uBrokenPos, uCrankHub, uCrankHandle;
+uniform mat3 uBody, uHead, uKeyRot, uFootLTurn, uFootRTurn, uBrokenRot;
+uniform vec4 uFace;                 // open, sad, happy, bright
+uniform vec2 uGaze;                 // left-right, up-down, in radians
 
-const float FOG = .085;
-const vec3 WARM = vec3(1., .50, .16), COLD = vec3(.16, .30, .46);
-const float MOSS = 1., WATER = 2., STONE = 3., BARK = 4., CAP = 5., STALK = 6., GRASS = 7., PETAL = 8., STEM = 9., SEED = 10.,
-            SKIN = 11., EYE = 12., COAT = 13., LEAF = 14., ROOT = 15., DROP = 16.;
+const float FOG = .030;
+const vec3 WARM = vec3(1., .50, .17), WARM2 = vec3(1., .74, .42), COLD = vec3(.18, .34, .58), DAWN = vec3(1., .66, .36);
+const float STAGE = 1., TOWN = 2., CLOCK = 3., RIM = 4., HAND = 5., GEAR = 6., BODY = 7., HEAD = 8., EARIN = 9.,
+            EYE = 10., NOSE = 11., SCARF = 12., FOOT = 13., TAIL = 14., KEY = 15., CRANK = 16., ARM = 17., BROKEN = 18.;
+const vec3 CLKP = vec3(0., 3.22, -3.08);
+const vec3 GEAR_A = vec3(-1.04, 1.42, -1.72), GEAR_B = vec3(1.06, 2.12, -2.04);
+const float TOWNZ = -4.90;
 
 // ---------- small tools ----------
 float hash(ivec3 q) { uint n = uint(q.x) * 1597334677u ^ uint(q.y) * 3812015801u ^ uint(q.z) * 2798796415u; n = (n ^ (n >> 15)) * 2246822519u; n ^= n >> 13; return float(n >> 8) / 16777216.; }
@@ -37,207 +43,334 @@ float smax(float a, float b, float k) { return -smin(-a, -b, k); }
 float ball(vec3 p, vec3 r) { float k = length(p / r); return k * (k - 1.) / length(p / (r * r)); }
 float stick(vec3 p, vec3 a, vec3 b, float ra, float rb) { vec3 q = p - a, d = b - a; float s = clamp(dot(q, d) / dot(d, d), 0., 1.); return length(q - d * s) - mix(ra, rb, s); }
 void add(inout vec2 r, float d, float id) { if (d < r.x) r = vec2(d, id); }
-
-// Distance to a bent line a-b-c, and how far along it (0 to 1). Used for the leaf and the petals.
-vec2 bend(vec2 p, vec2 a, vec2 b, vec2 c) {
-  vec2 u = b - a, v = a - 2. * b + c, w = a - p; float s = 0., best = 1e9;
-  for (int i = 0; i < 5; i++) { float k = float(i) / 4.; vec2 q = w + (2. * u + v * k) * k; float d = dot(q, q); if (d < best) best = d, s = k; }
-  for (int i = 0; i < 2; i++) { vec2 q = w + (2. * u + v * s) * s, g = u + v * s; s = clamp(s - dot(q, g) / max(2. * dot(g, g) + dot(q, v), .002), 0., 1.); }
-  return vec2(length(w + (2. * u + v * s) * s), s);
+vec2 turn2(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x + s * p.y, c * p.y - s * p.x); }
+mat3 turned(float turn, float lean, float roll) {
+  float a = sin(turn), b = cos(turn), c = sin(lean), d = cos(lean), e = sin(roll), f = cos(roll);
+  return mat3(b * f + a * c * e, d * e, -a * f + b * c * e, -b * e + a * c * f, d * f, a * e + b * c * f, a * d, -c, b * d);
 }
 
-// ---------- the place: a forest floor at night, seen by somebody as small as a mushroom ----------
-const float LEVEL = -.09;                                    // height of the water in the puddle
-float ground(vec2 p) {
-  float h = .05 * sin(p.x * 1.1 + .5) * cos(p.y * .9) + .03 * sin(p.x * 2.3 + p.y * 1.7);
-  vec2 q = (p - vec2(.75, 1.15)) / vec2(1.0, .62); h -= .26 * exp(-dot(q, q) * 1.4);                 // the puddle
-  return h + .5 * smoothstep(1.2, 6., -p.y) + .25 * smoothstep(1.8, 4., abs(p.x + .4));
-}
-const vec4 STONES[5] = vec4[](vec4(.95, .02, -.55, .34), vec4(1.55, -.02, .25, .24), vec4(-.15, -.10, .95, .17), vec4(.1, .0, -2.1, .42), vec4(.42, -.05, .55, .10));
-const vec4 SHROOMS[5] = vec4[](vec4(.62, .82, -1.05, .30), vec4(.98, .50, -1.2, .19), vec4(.36, .40, -.92, .13), vec4(-2.15, .66, .95, .25), vec4(-1.85, .36, 1.2, .15));  // x, height, z, size
-const vec3 TREES[7] = vec3[](vec3(-3.4, -4.6, .75), vec3(1.5, -6.2, .9), vec3(-.9, -8.5, .8), vec3(4.6, -4.4, .8), vec3(-6.5, -7.5, 1.1), vec3(4.4, -10., 1.1), vec3(-3.6, -12., 1.));
+// ---------- the stage ----------
+float ground(vec2 p) { return 0.; }
 
-vec2 place(vec3 p) {
-  float g = ground(p.xz), h = p.y - g; vec2 r = vec2(h, MOSS);
-  if (h < .3) {
-    r.x = h - .07 * noise(p.xz * 5.) * noise(p.xz * 13. + 9.) - .012 * noise(p.xz * 43.);
-    // moss: one small sprout in every cell
-    vec2 c = floor(p.xz / .055), f = p.xz - (c + .5) * .055; float k = hash(c), tall = (.022 + .05 * k * k) * smoothstep(-.10, 0., g - LEVEL - .03);
-    f -= (vec2(k, hash(c + 40.)) - .5) * (.02 + .3 * max(h, 0.));
-    add(r, max(length(f) - .011 * (1. - h / tall), h - tall) * .7, MOSS);
-    add(r, p.y - LEVEL, WATER);
-  }
-  // long grass, never where he walks and never in front of the camera
-  if (h < 1.) {
-    vec2 c = floor(p.xz / .3), m = (c + .5) * .3, f = p.xz - m; float k = hash(c + 70.);
-    float edge = .20 - max(abs(f.x), abs(f.y)), free = min(max(min(.55 * m.x - .55, -.9) - m.y, max(m.x - 2.4, -2.9 - m.x)), m.y + 6.);
-    float tall = (.25 + .72 * k * k) * smoothstep(0., .5, free) * step(.58, noise(m * .9 + 3.) + .25 * smoothstep(2., 4., length(m))) * step(LEVEL + .04, ground(m));
-    f -= (vec2(k, hash(c + 11.)) - .5) * .17 * (h * h / max(tall, .1) + .3) + .012 * h * sin(uTime * 1.3 + m.x * 3.);
-    float a = k * 40.; f *= mat2(cos(a), sin(a), -sin(a), cos(a));
-    if (tall > .1) add(r, max(length(f * vec2(1., 2.2)) - .024 * (1. - h / tall), h - tall) * .5, GRASS);
-    if (free > -.3) r.x = min(r.x, edge);                    // stop at the border of the cell, a neighbour may stand there
-  }
-  for (int i = 0; i < 5; i++) {
-    vec4 s = STONES[i]; vec3 q = p - s.xyz; float d = length(q) - s.w * 1.6;
-    if (d < .2) { d = ball(q, s.w * vec3(1.2, .8, 1.)); d += s.w * (.22 * noise(q * 2.2 / s.w + s.x) - .16) + .012 * noise(q * 26.); d = max(d, 0.) + min(d, 0.); }
-    add(r, d * .8, STONE);
-    s = SHROOMS[i]; q = p - vec3(s.x, ground(s.xz), s.z); d = length(q - vec3(0, s.y, 0)) - s.w * 2.;
-    if (length(q.xz) < s.w * 1.8) {
-      float lean = .10 * sin(s.x * 9.) * q.y / s.y; q.x -= lean * s.y;
-      add(r, stick(q, vec3(0, -.1, 0), vec3(0, s.y, 0), s.w * .30, s.w * .18) * .9, STALK);
-      q.y -= s.y - s.w * .1; float cap = smax(ball(q, s.w * vec3(1., .72, 1.)), -(q.y + .25 * s.w - .5 * dot(q.xz, q.xz) / s.w * .5), .03 * s.w + .01);
-      add(r, cap * .8, CAP);
-    } else r.x = min(r.x, length(q.xz) - s.w * 1.5);
-  }
-  // a big root over the scene, and trees that disappear in the fog
-  if (p.z > -1.2) { r.x = min(r.x, p.z + 1.7); return r; }      // nothing of the background is near: do not measure it
-  vec2 b = bend(p.xy, vec2(-4.6, -.6), vec2(-1.3, 4.1), vec2(3.6, -.7)); float z = p.z + 2.7 + .5 * sin(b.y * 5.);
-  float d = length(vec2(b.x, z)) - mix(.46, .24, b.y); if (d < .5) d += .10 * noise(vec3(b.y * 9., atan(z, p.y - 1.5) * 4., b.x * 3.)) + .03 * noise(p * vec3(9, 14, 14)) - .06;
-  add(r, d * .75, BARK);
-  for (int i = 0; i < 7; i++) {
-    vec3 t = TREES[i]; vec2 q = p.xz - t.xy; float a = atan(q.y, q.x), e = exp(-max(p.y - .3, 0.) * 1.1);
-    d = length(q) - t.z * (.62 + e * (.55 + .22 * sin(a * 5. + t.x))); if (d < .6) d += .14 * noise(vec3(a * 5., p.y * .8, t.x)) + .05 * noise(vec3(a * 16., p.y * 2.5, t.y)) - .09;
-    add(r, d * .7, BARK);
-    float s = i % 2 == 0 ? 1. : -1., y = 1.7 + fract(t.x * 3.7) * 1.2; vec3 b = p - vec3(t.x, y, t.y); b.y -= .25 * b.x * b.x * .5;      // one dead branch on every tree
-    add(r, min(stick(b, vec3(0), vec3(s * 1.7, .35, .5), .17, .03), stick(b, vec3(s * .8, .17, .24), vec3(s * 1.2, 1.1, .3), .06, .015)) * .7, BARK);
-  }
-  return r;
+float sdStage(vec3 p) {
+  float r = length(p.xz);
+  vec2 d = vec2(r - 1.56, abs(p.y + .17) - .17);
+  return min(max(d.x, d.y), 0.) + length(max(d, 0.));
 }
 
-// ---------- the lamp: a night flower. Petals are thin and shine themselves, so they do not block its light ----------
-bool gShadow;
-const float FLOWER = .44;
-void flower(vec3 p, inout vec2 r) {
-  vec3 q = p - vec3(0, uLight.y - FLOWER - .07, 0); float d = length(q - vec3(0, .3, 0)) - .5; if (gShadow) return; if (d > .25) { r.x = min(r.x, d); return; }
-  add(r, stick(q, vec3(-.07, -.05, -.05), vec3(-.035, .2, -.02), .016, .013), STEM); add(r, stick(q, vec3(-.035, .2, -.02), vec3(0, FLOWER, 0), .013, .02), STEM);
-  for (int i = 0; i < 2; i++) { float s = float(i) * 2. - 1.; vec3 l = q; l.xz = mat2(.8, .6 * s, -.6 * s, .8) * l.xz; vec2 b = bend(vec2(l.x * s, l.y), vec2(0, -.02), vec2(.10, .26), vec2(.30, .10)); add(r, (length(vec2(b.x, max(abs(l.z) - .06 * sin(3.1 * b.y), 0.))) - .005) * .8, STEM); }
-  q.y -= FLOWER; float a = atan(q.z, q.x) + 1.2, w = 6.2832 / 6.;
-  for (int k = 0; k < 2; k++) {                             // two rings of petals, the inner one opens less
-    float o = uBloom * (1. - .45 * float(k)), t = a + w * .5 * float(k); t = (fract(t / w) - .5) * w; float R = length(q.xz);
-    vec2 b = bend(vec2(R * cos(t), q.y), vec2(.012, -.01), mix(vec2(.12, .05), vec2(.15, .02), o), mix(vec2(.01, .24), vec2(.24, .17), o));
-    float side = min(.075 * sin(3.0 * pow(b.y, .75)) + .006, R * .56);
-    add(r, (length(vec2(b.x, max(abs(R * sin(t)) - side, 0.))) - .005) * .7, PETAL);
+float sdGear(vec3 q, float R, float teeth, float ang) {
+  q.xy = turn2(q.xy, ang);
+  float r = length(q.xy), a = atan(q.y, q.x);
+  float tooth = smoothstep(-.35, .35, cos(a * teeth));
+  float outer = R * (.85 + .15 * tooth);
+  float d = r - outer;
+  d = max(d, -(r - R * .16));                                    // centre hole
+  for (int i = 0; i < 5; i++) {                                  // five round windows in the gear
+    float a0 = float(i) * 1.25664 + (R > .7 ? .3 : 0.);
+    vec2 c = vec2(cos(a0), sin(a0)) * R * .56;
+    d = max(d, -(length(q.xy - c) - R * .20));
   }
-  add(r, length(q - vec3(0, .06 + .03 * uBloom, 0)) - .036, SEED);
+  return max(d * .8, abs(q.z) - .105);
 }
 
-// ---------- Pip: a sprout in a leaf coat. No mouth, no fingers ----------
-const vec3 EYEPOS = vec3(.175, .30, .285); const float EYESIZE = .135;
-vec3 eyeSpace(vec3 q) { return vec3(abs(q.x), q.yz) - EYEPOS; }
-float eyelid(vec3 e) {                                      // below 0 = the eye is visible here. This is where the four numbers of the face work
-  float top = mix(-.12, .13, uFace.x) - (uFace.y + .16 - .12 * uFace.z) * (.55 * e.x + .012), low = -.14 + uFace.z * (.105 - 6. * e.x * e.x);
-  return max(e.y - top, low - e.y);
+float sdClock(vec3 p, inout vec2 r) {
+  vec3 q = p - CLKP;
+  float bd = length(q) - 1.7; if (bd > .12) { r.x = min(r.x, bd); return bd; }
+  add(r, max(length(q.xy) - 1.235, abs(q.z) - .10), CLOCK);
+  add(r, max(abs(length(q.xy) - 1.32) - .085, abs(q.z) - .185) * .9, RIM);
+  // the two hands, in the plane of the dial
+  vec3 hq = q; hq.z -= .205;
+  for (int i = 0; i < 2; i++) {
+    float a = i == 0 ? uHourAng : uMinAng, len = i == 0 ? .68 : 1.02, th = i == 0 ? .060 : .044;
+    vec2 dir = vec2(sin(a), cos(a)), side = vec2(dir.y, -dir.x);
+    float u = dot(hq.xy, dir), v = dot(hq.xy, side);
+    float uc = clamp(u, -.14, len), w = mix(th, th * .45, clamp(u / len, 0., 1.));
+    float dd = length(vec2(u - uc, v)) - w;
+    add(r, max(dd, abs(hq.z) - .035) * .9, HAND);
+  }
+  add(r, length(hq - vec3(0., 0., .015)) - .105, RIM);
+  return bd;
 }
-void pip(vec3 p, inout vec2 r) {
-  float d = length(p - uBodyPos - vec3(.1, .45, 0)) - 1.2; if (d > .2) { r.x = min(r.x, d); return; }
-  vec3 q = (p - uHeadPos) * uHead;                          // head space: x = his left, y = up, z = where the face points
-  float skin = smin(ball(q - vec3(0, .33, 0), vec3(.44, .36, .40)), stick(q, vec3(0, .55, -.03), vec3(0, .77, -.03), .07, .022), .16);
-  vec3 e = eyeSpace(q); float lid = smax(length(e) - EYESIZE - .013, -eyelid(e), .014);
-  skin = smin(skin, lid, .035);
-  add(r, skin * .9, SKIN); add(r, length(e) - EYESIZE, EYE);
-  vec2 b = bend(q.yz, vec2(.74, -.03), uLeafB.yz, uLeafC.yz); float x = q.x - uLeafC.x * b.y * b.y;
-  float w = .15 * pow(max(sin(3.1416 * pow(b.y, .72)), 0.), .8);
-  add(r, (length(vec2(b.x, max(abs(x) - w, 0.))) - mix(.018, .006, min(b.y * 3., 1.))) * .75, LEAF);
 
-  q = (p - uBodyPos) * uBody; float a = atan(q.x, q.z), h = clamp((q.y + .10) / .42, 0., 1.);
-  float fold = abs(fract(a * 7. / 6.2832) - .5) * 2.;       // seven leaves make the coat
-  d = length(q.xz) - mix(.265, .11, pow(h, .7)) + .035 * fold * (1. - .8 * h) ; d = smax(d, max(-.10 + .06 * fold * fold - q.y, q.y - .33), .02);
-  add(r, d * .8, COAT);
-  vec3 s = uBodyPos + uBody * vec3(.12, .20, .02), t = uBodyPos + uBody * vec3(-.12, .20, .02);
-  add(r, min(stick(p, s, uHandL, .036, .048), stick(p, t, uHandR, .036, .048)), ROOT);
-  vec3 f = (p - uFootL) * uFootLTurn, k = (p - uFootR) * uFootRTurn; const vec3 off = vec3(0, .048, -.045), size = vec3(.078, .052, .115);
-  float feet = min(ball(f - off, size), ball(k - off, size));
-  s = uBodyPos + uBody * vec3(.085, -.02, 0); t = uBodyPos + uBody * vec3(-.085, -.02, 0);
-  feet = smin(feet, min(stick(p, s, uFootL + uFootLTurn * vec3(0, .07, -.07), .055, .042), stick(p, t, uFootR + uFootRTurn * vec3(0, .07, -.07), .055, .042)), .04);
-  add(r, feet, ROOT);
+void tilly(vec3 p, inout vec2 r) {
+  float bd = length(p - uBodyPos - vec3(0., .88, 0.)) - 1.22;
+  if (bd > .25) { r.x = min(r.x, bd); return; }
+  vec3 b = (p - uBodyPos) * uBody;
+  add(r, ball(b - vec3(0., .64, 0.), vec3(.35, .45, .32)) * .88, BODY);
+  // teal scarf, with a loose end in front
+  vec3 sq = b - vec3(0., .995, 0.);
+  add(r, (length(vec2(length(sq.xz) - .265, sq.y)) - .058) * .85, SCARF);
+  vec3 s0 = vec3(-.185, .985, .195), s1 = vec3(-.26 + uScarf * .05, .79, .27), s2 = vec3(-.29 + uScarf * .11, .58, .30);
+  add(r, min(stick(b, s0, s1, .056, .050), stick(b, s1, s2, .050, .037)) * .9, SCARF);
+  // long tail curling behind her
+  vec3 t0 = vec3(.0, .36, -.30), t1 = vec3(.0 + uTail * .04, .25, -.52), t2 = vec3(.25 + uTail * .10, .21, -.66),
+       t3 = vec3(.45 + uTail * .17, .34, -.58), t4 = vec3(.51 + uTail * .23, .53, -.41);
+  add(r, min(min(stick(b, t0, t1, .045, .038), stick(b, t1, t2, .038, .031)),
+             min(stick(b, t2, t3, .031, .024), stick(b, t3, t4, .024, .014))) * .85, TAIL);
+  // feet (ball of the foot is the locked point)
+  vec3 fL = (p - uFootL) * uFootLTurn, fR = (p - uFootR) * uFootRTurn;
+  add(r, min(ball(fL - vec3(0., .060, .025), vec3(.095, .060, .165)),
+             ball(fR - vec3(0., .060, .025), vec3(.095, .060, .165))) * .85, FOOT);
+  // arms and paws
+  add(r, min(stick(p, uShoulderL, uHandL, .070, .055), length(p - uHandL) - .080) * .9, ARM);
+  add(r, min(stick(p, uShoulderR, uHandR, .070, .055), length(p - uHandR) - .080) * .9, ARM);
+
+  // head
+  vec3 q = (p - uHeadPos) * uHead;
+  float hd = length(q) - .52;
+  if (hd < .15) {
+    float head = smin(ball(q, vec3(.295, .285, .28)), ball(q - vec3(0., -.055, .215), vec3(.185, .155, .20)), .10);
+    add(r, head * .88, HEAD);
+    for (int i = 0; i < 2; i++) {
+      float s = float(i) * 2. - 1.;
+      add(r, ball(q - vec3(s * .235, .275, -.035), vec3(.130, .180, .058)) * .88, HEAD);
+      add(r, ball(q - vec3(s * .245, .270, .010), vec3(.082, .125, .036)) * .85, EARIN);
+      float op = clamp(uFace.x, 0., 1.15);
+      vec3 er = vec3(.064, max(.012, .072 * op), .050);
+      add(r, ball(q - vec3(s * .135, .060, .252), er) * .85, EYE);
+    }
+    add(r, length(q - vec3(0., -.038, .425)) - .050, NOSE);
+  } else r.x = min(r.x, hd);
+}
+
+float sdKeyB(vec3 q) {
+  float ring = length(vec2(length(q.xy) - .112, q.z)) - .032;
+  float shaft = stick(q, vec3(0., 0., -.02), vec3(0., 0., .42), .036, .026);
+  vec3 b1 = q - vec3(.052, 0., .355); float bit1 = max(max(abs(b1.x) - .032, abs(b1.y) - .022), abs(b1.z) - .050);
+  vec3 b2 = q - vec3(.068, 0., .285); float bit2 = max(max(abs(b2.x) - .026, abs(b2.y) - .019), abs(b2.z) - .032);
+  return min(min(ring, shaft), min(bit1, bit2));
 }
 
 vec2 map(vec3 p) {
-  vec2 r = place(p); flower(p, r); pip(p, r);
-  vec3 q = p - uDrop.xyz; add(r, smin(length(q) - uDrop.w, length(q - vec3(0, uDrop.w * 1.1, 0)) - uDrop.w * .35, uDrop.w), DROP);
+  vec2 r = vec2(sdStage(p), STAGE);
+  add(r, p.z - TOWNZ, TOWN);
+  sdClock(p, r);
+  float gd = length(p - GEAR_A) - .92; if (gd < .2) add(r, sdGear(p - GEAR_A, .66, 11., uGearA), GEAR); else r.x = min(r.x, gd);
+  gd = length(p - GEAR_B) - 1.08; if (gd < .2) add(r, sdGear(p - GEAR_B, .80, 15., uGearB), GEAR); else r.x = min(r.x, gd);
+  tilly(p, r);
+
+  // the warm clockwork key
+  vec3 kq = (p - uKeyPos) * uKeyRot; float kb = length(kq) - .55;
+  if (kb < .15) add(r, sdKeyB(kq) * .85, KEY); else r.x = min(r.x, kb);
+
+  // crank: hub, arm and handle, and the piece that snaps off
+  float hub = max(length((p - uCrankHub).xy) - .115, abs(p.z - uCrankHub.z) - .075) * .85;
+  add(r, hub, CRANK);
+  if (uCrankOn > .01) {
+    vec3 ha = p - uCrankHub;
+    float arm = max(stick(p, uCrankHub, uCrankHandle, .048, .040) - mix(.055, 0., uCrankOn) * 0., 0.);
+    add(r, stick(p, uCrankHub, uCrankHandle, .046, .040) * .9, CRANK);
+    add(r, length(p - uCrankHandle) - .082, CRANK);
+  }
+  if (uSnap > .01) {
+    vec3 bq = (p - uBrokenPos) * uBrokenRot; float bb = length(bq) - .36;
+    if (bb < .15) {
+      float piece = min(length(bq) - .080, stick(bq, vec3(0., -.02, 0.), vec3(0., -.22, 0.), .050, .040));
+      add(r, piece, BROKEN);
+    } else r.x = min(r.x, bb);
+  }
   return r;
 }
 
 // ---------- surfaces ----------
-struct Mat { vec3 color; float rough, wet, thin; vec3 emit; vec3 n; };   // thin = how much light passes through (leaf, skin)
+struct Mat { vec3 color; float rough, wet, thin; vec3 emit; vec3 n; };
 vec3 bump(vec3 n, vec3 p, float size, float amount) {
   p /= size; float k = noise(p); vec3 g = vec3(noise(p + vec3(.1, 0, 0)), noise(p + vec3(0, .1, 0)), noise(p + vec3(0, 0, .1))) - k;
   return normalize(n - amount * 10. * (g - n * dot(g, n)));
 }
-vec3 lampColor() { return WARM * uGlow * 6.; }
+vec3 lampColor() { return WARM * uGlow * 4.6; }
 
-Mat material(vec3 p, vec3 n, float id) {
-  Mat m = Mat(vec3(.2), .7, .04, 0., vec3(0), n); float k = noise(p * 3.), f = noise(p * 40.);
-  if (id == MOSS) {
-    float h = p.y - ground(p.xz); m.color = mix(vec3(.030, .022, .014), mix(vec3(.05, .10, .022), vec3(.15, .17, .035), k), smoothstep(.0, .055, h)) * (.6 + .8 * f);
-    float shore = smoothstep(.09, .0, p.y - LEVEL); m.color *= 1. - .6 * shore; m.rough = mix(.75, .32, shore); m.thin = .35 * (1. - shore);
-  } else if (id == WATER) {
-    vec2 g = vec2(0); for (int i = 0; i < 2; i++) { vec2 c = vec2(1.15, .8) - vec2(.8, -.35) * float(i), v = p.xz - c; float l = length(v), a = fract(uTime * .45 + float(i) * .55) * 1.6; g += v / l * sin((l - a * .8) * 60.) * exp(-pow((l - a * .8) * 9., 2.)) * (1.6 - a) * .05; }
-    m.color = vec3(.010, .012, .010); m.rough = .02; m.n = normalize(vec3(g.x, 1, g.y) + .012 * vec3(noise(p.xz * 6. + uTime * .4) - .5, 0, noise(p.zx * 6. - uTime * .3) - .5));
-  } else if (id == STONE) {
-    m.color = mix(vec3(.05, .055, .06), vec3(.13, .12, .11), noise(p * 7.)) * (.6 + .7 * f); m.n = bump(n, p, .05, .10); m.rough = mix(.3, .55, noise(p * 9.)); m.wet = .06;
-    float moss = smoothstep(.55, .85, n.y + .45 * noise(p * 11.) - .15); m.color = mix(m.color, vec3(.07, .11, .025) * (.5 + f), moss); m.rough = mix(m.rough, .8, moss);
-  } else if (id == BARK) {
-    m.color = mix(vec3(.035, .026, .020), vec3(.11, .082, .06), noise(p * vec3(14, 4, 14))); m.n = bump(n, p, .05, .3); m.rough = .42; m.wet = .05;
-    float moss = smoothstep(.35, .75, n.y + .5 * k); m.color = mix(m.color, vec3(.045, .08, .02) * (.5 + f), moss); m.rough = mix(m.rough, .85, moss);
-  } else if (id == CAP) {
-    float under = smoothstep(.0, -.3, n.y); m.color = mix(vec3(.15, .085, .085), vec3(.32, .20, .15), noise(p * 7.) * .6 + .4 * f);
-    m.color = mix(m.color, vec3(.5, .36, .24), under); m.rough = mix(.16, .6, under); m.wet = .05; m.thin = .4; m.n = bump(n, p, .02, .08);
-  } else if (id == STALK) { m.color = vec3(.46, .38, .28) * (.7 + .5 * noise(p * vec3(60, 6, 60))); m.thin = .35; }
-  else if (id == GRASS) { m.color = mix(vec3(.05, .10, .025), vec3(.14, .17, .04), k); m.rough = .35; m.thin = .7; }
-  else if (id == STEM) { m.color = vec3(.10, .17, .05); m.rough = .35; m.thin = .7; }
-  else if (id == PETAL) {
-    vec3 q = p - uLight; float up = clamp(length(q) / .24, 0., 1.), vein = .7 + .3 * sin(atan(q.z, q.x) * 48.) * up;
-    m.color = vec3(.05, .02, .018); m.rough = .4;
-    m.emit = mix(vec3(1., .60, .20), vec3(1., .17, .035), up) * vein * (uGlow + .01) * mix(5., 1.25, sqrt(up)) * (.6 + .4 * abs(n.y));
-  } else if (id == SEED) { m.color = vec3(.5, .3, .1); m.emit = vec3(1., .66, .28) * (.06 + 9. * uGlow); }
-  else if (id == SKIN || id == EYE) {
-    vec3 q = (p - uHeadPos) * uHead, e = eyeSpace(q);
-    if (id == SKIN) {
-      float a = atan(q.x, q.z + .03), up = smoothstep(.36, .70, q.y + .05 * sin(a * 9.) + .05 * noise(vec2(a * 14., q.y * 3.)));
-      m.color = mix(vec3(.74, .58, .40), vec3(.36, .10, .13), up) * (.86 + .2 * noise(vec2(a * 30., q.y * 5.)));
-      m.color = mix(m.color, vec3(.74, .20, .13), (.30 + .45 * uFace.z) * smoothstep(.13, .02, length(vec3(abs(q.x), q.yz) - vec3(.27, .165, .29))));   // cheeks
-      m.color *= 1. - .6 * smoothstep(.016, .002, eyelid(e)) * smoothstep(.03, .01, length(e) - EYESIZE);      // a dark line along the eyelid
-      m.rough = .42; m.thin = .45; m.n = bump(n, vec3(a * .4, q.y * .3, 0), .012, .03 * smoothstep(.7, .5, q.y));
-    } else {
-      vec3 g = vec3(sin(uGaze.x) * cos(uGaze.y), sin(uGaze.y), cos(uGaze.x) * cos(uGaze.y)), v = normalize(q - vec3(sign(q.x), 1., 1.) * EYEPOS);
-      float a = acos(clamp(dot(v, g), -1., 1.)), pupil = .40 + .08 * uFace.w, ring = noise(vec2(atan(v.y - g.y, v.x - g.x) * 7., 2.));
-      vec3 iris = mix(vec3(.10, .035, .012), vec3(.62, .26, .05), smoothstep(.2, -.35, v.y - g.y) * .8 + .25 * ring);
-      m.color = mix(vec3(.74, .70, .62), iris * smoothstep(.86, .72, a), smoothstep(.86, .80, a)); m.color *= smoothstep(pupil, pupil + .05, a) + .01;
-      m.emit = iris * .22 * uFace.w * smoothstep(.84, .7, a) * smoothstep(pupil, pupil + .06, a);
-      m.emit += vec3(1., .93, .82) * (.25 + 1.6 * uFace.w) * smoothstep(.985, .992, dot(v, normalize(g + vec3(-.32, .42, 0))));      // the small light that makes him alive
-      m.rough = .03; m.wet = .045;
-    }
-  } else if (id == COAT) {
-    vec3 q = (p - uBodyPos) * uBody; float a = atan(q.x, q.z), v = abs(fract(a * 7. / 6.2832) - .5);
-    m.color = mix(vec3(.02, .055, .014), vec3(.045, .11, .022), smoothstep(.1, .5, v)) * (.85 + .3 * noise(vec2(a * 40., q.y * 9.))); m.color = mix(m.color, vec3(.10, .16, .045), smoothstep(.475, .49, v)); m.rough = .6; m.thin = .5; m.n = bump(n, p, .03, .06);
-  } else if (id == LEAF) {
-    vec3 q = (p - uHeadPos) * uHead; vec2 b = bend(q.yz, vec2(.74, -.03), uLeafB.yz, uLeafC.yz); float x = q.x - uLeafC.x * b.y * b.y;
-    float vein = smoothstep(.10, .0, abs(fract(b.y * 9. - abs(x) * 5.) - .5)) * .6 + smoothstep(.010, .004, abs(x));
-    m.color = mix(vec3(.09, .20, .035), vec3(.26, .34, .10), min(vein, 1.)); m.rough = .22; m.wet = .05; m.thin = .9; m.n = bump(n, p, .03, .06);
-  } else if (id == ROOT) { m.color = vec3(.55, .38, .24) * (.7 + .5 * noise(p * vec3(30, 60, 30))); m.thin = .2; m.rough = .5; }
-  else if (id == DROP) { m.color = vec3(.02); m.rough = .02; m.wet = .10; m.emit = 1.6 * COLD * smoothstep(.1, -.9, n.y) + vec3(3) * smoothstep(.93, .97, dot(n, normalize(vec3(.5, .6, .6)))) + .5 * WARM * uGlow; }
+Mat townMat(vec3 p, vec3 n) {
+  Mat m = Mat(vec3(.05), .8, 0., 0., vec3(0), n);
+  float x = p.x, y = p.y;
+  // narrow crooked rooftops, built from columns
+  float bw = .31, bx = (x + 5.0) / bw, bi = floor(bx), fx = fract(bx);
+  float hgt = hash(vec2(bi, 13.)), top = -1.32 + 2.25 * hgt + .20 * (1. - abs(fx * 2. - 1.));
+  float bmask = smoothstep(top + .015, top - .015, y);
+  float brick = noise(vec2(x * 26., y * 26.)) * .5 + noise(vec2(x * 71., y * 7.)) * .5;
+  vec3 wall = mix(vec3(.035, .050, .078), vec3(.075, .090, .125), hgt) * (.65 + .35 * brick);
+  // sky behind the roofs
+  vec3 skyc = mix(vec3(.035, .065, .14), vec3(.010, .020, .055), smoothstep(-1.0, 3.8, y));
+  vec2 sc = floor(vec2(x, y) * 22.); float star = step(.992, hash(sc)) * smoothstep(.3, .8, fract(x * 22.)) * smoothstep(.3, .8, fract(y * 22.));
+  skyc += vec3(.65, .78, 1.) * star * (.35 + .3 * noise(vec2(x * 3., y * 3. + uTime * .1))) * (1. - uDawn);
+  vec3 dawnc = mix(vec3(.34, .17, .16), vec3(.98, .52, .27), smoothstep(2.8, -1.2, y));
+  skyc = mix(skyc, dawnc * 1.15, uDawn);
+  vec3 col = mix(skyc, wall, bmask);
+  vec3 em = vec3(0);
+  // small windows, aligned to each house
+  float wy = (y + 1.8) / .155 + .37 * hash(vec2(bi, 5.)) + .17;
+  vec2 cell = vec2(floor(x / .102), floor(wy));
+  vec2 fw = vec2(fract(x / .102), fract(wy));
+  float inside = smoothstep(.27, .32, fw.x) * smoothstep(.73, .68, fw.x) * smoothstep(.27, .32, fw.y) * smoothstep(.73, .68, fw.y);
+  float edge = smoothstep(.11, .17, fx) * smoothstep(.89, .83, fx) * step(y, top - .10);
+  float wh = hash(cell * 1.31 + bi * 17.7);
+  float w2 = hash(cell * 2.17 + bi * 5.3 + 11.);
+  float onNight = step(uTownDark, wh * .94 + .025);
+  float onDawn = smoothstep(w2, w2 + .045, uRelight);
+  float lit = mix(onNight, onDawn, step(.001, uRelight));
+  float win = inside * edge * bmask;
+  vec3 wc = mix(vec3(1., .50, .16), vec3(1., .80, .46), wh);
+  float bright = 1.3 + 1.5 * uRelight + .15 * sin(uTime * 1.7 + wh * 30.) * (1. - step(.01, uRelight) * .5);
+  em += win * lit * wc * bright;
+  col = mix(col, vec3(.018, .022, .034), win * bmask);
+  // a soft warm haze around the lit windows
+  col += win * lit * vec3(.35, .16, .05) * .5;
+  m.color = col; m.emit = em; m.rough = .8;
   return m;
 }
 
-// Fog colour. The bright part behind the trees is the moon: it also draws the cold line around everything.
-vec3 sky(vec3 d) {
-  float m = max(dot(d, normalize(vec3(-.35, .42, -.84))), 0.);
-  return COLD * (.13 + .30 * smoothstep(-.3, .8, d.y) + .55 * pow(m, 5.) + 1.5 * pow(m, 22.));
+Mat material(vec3 p, vec3 n, float id) {
+  Mat m = Mat(vec3(.2), .6, .02, 0., vec3(0), n); float k = noise(p * 4.), f = noise(p * 30.);
+  if (id == STAGE) {
+    vec2 q = p.xz; float r = length(q);
+    float plank = smoothstep(.42, .49, abs(fract(q.x * 4.2 + .13 * sin(q.y * 7.)) - .5));
+    m.color = mix(vec3(.115, .070, .040), vec3(.060, .036, .022), plank) * (.75 + .35 * noise(q * 8.));
+    m.color *= .7 + .3 * smoothstep(1.55, .5, r);
+    // a brass ring inlaid near the edge
+    float ring = smoothstep(.035, .012, abs(r - 1.40)) + .55 * smoothstep(.022, .006, abs(r - 1.475));
+    m.color = mix(m.color, vec3(.42, .28, .10), ring);
+    m.rough = mix(.55, .28, ring); m.wet = .03;
+    // frost creeping over the edge of the floor
+    float fr = smoothstep(.55, .9, noise(q * 3. + 4.) + .35 * uFrost + .35 * smoothstep(.9, 1.5, r)) * uFrost;
+    m.color = mix(m.color, vec3(.48, .66, .82), fr * .45);
+  } else if (id == TOWN) { return townMat(p, n); }
+  else if (id == CLOCK) {
+    vec3 q = p - CLKP; float r = length(q.xy), a = atan(q.x, q.y);
+    vec3 dial = mix(vec3(.74, .70, .57), vec3(.86, .82, .68), noise(q.xy * 5.));
+    float hstep = 6.28318 / 12., mstep = 6.28318 / 60.;
+    float ha = abs(fract(a / hstep + .5) - .5) * hstep * r, ma = abs(fract(a / mstep + .5) - .5) * mstep * r;
+    float hmark = smoothstep(.036, .024, ha) * smoothstep(.96, 1.00, r) * smoothstep(1.16, 1.12, r);
+    float mmark = smoothstep(.018, .010, ma) * smoothstep(1.09, 1.12, r) * smoothstep(1.20, 1.17, r);
+    float rings = smoothstep(.018, .008, abs(r - .94)) + smoothstep(.014, .006, abs(r - .50)) + smoothstep(.020, .009, abs(r - 1.225));
+    float mark = clamp(hmark + .65 * mmark + .8 * rings, 0., 1.);
+    vec3 dark = vec3(.055, .060, .075);
+    dial = mix(dial, dark, mark * .88);
+    // little brass studs at the half-hours
+    float stud = 0.;
+    for (int i = 0; i < 4; i++) { float sa = float(i) * 1.5708; stud += smoothstep(.070, .050, length(q.xy - vec2(sin(sa), cos(sa)) * .70)); }
+    dial = mix(dial, vec3(.52, .34, .10), clamp(stud, 0., 1.));
+    m.color = dial; m.rough = .42; m.thin = .15;
+    float ripple = .5 + .5 * sin((r - uTime * 1.4) * 26.);
+    m.emit = dial * (.10 + .08 * uClockGlow) * (1. - mark * .7);
+    m.emit += WARM * (uChime * (.30 + .45 * ripple) + .12 * uClockGlow) * smoothstep(.55, 1.15, r);
+    float fr = smoothstep(.45, .85, noise(q.xy * 6. + 11.)) * uFrost * smoothstep(2.7, 3.4, p.y) * smoothstep(.72, 1.1, r);
+    m.color = mix(m.color, vec3(.62, .80, .95), fr * .6); m.emit += COLD * fr * .35;
+  } else if (id == RIM) {
+    m.color = mix(vec3(.42, .27, .09), vec3(.72, .50, .20), noise(p * 16.)) * (.7 + .5 * f);
+    float bolt = smoothstep(.45, .2, abs(fract(atan(p.x - CLKP.x, p.y - CLKP.y) / 6.28318 * 12. + .5) - .5));
+    m.color *= 1. - .35 * bolt * smoothstep(.12, .0, abs(length(p.xy - CLKP.xy) - 1.32));
+    m.rough = .28; m.wet = .06;
+    m.emit = WARM * (uChime * .55 + .10 * uClockGlow) * (.55 + .45 * bolt);
+    float fr = smoothstep(.48, .85, noise(p * 9. + 3.)) * uFrost;
+    m.color = mix(m.color, vec3(.56, .76, .93), fr * .6);
+  } else if (id == HAND) {
+    m.color = vec3(.060, .075, .105) * (.8 + .4 * f); m.rough = .28; m.wet = .05;
+    m.emit = vec3(.75, .82, .95) * .05;
+  } else if (id == GEAR) {
+    float ang = length(p - GEAR_A) < length(p - GEAR_B) ? uGearA : uGearB; vec3 c = length(p - GEAR_A) < length(p - GEAR_B) ? GEAR_A : GEAR_B;
+    vec3 q = p - c; q.xy = turn2(q.xy, ang); float r = length(q.xy), a = atan(q.y, q.x);
+    float groove = .5 + .5 * sin(r * 85. + 2. * sin(a * 8.));
+    vec3 brass = mix(vec3(.26, .15, .055), vec3(.62, .40, .14), smoothstep(.25, .8, noise(p * 5.) * .6 + groove * .5));
+    brass = mix(brass, vec3(.78, .58, .28), smoothstep(.80, .97, r / (length(p - c) > 0. ? (.66 + .2 * smoothstep(.5, 1., r)) : 1.)));
+    float rust = smoothstep(.55, .8, noise(p * 11. + 2.)); brass = mix(brass, vec3(.16, .085, .045), rust * .5);
+    m.color = brass; m.rough = .30; m.wet = .05; m.thin = .08;
+    float fr = smoothstep(.36, .74, noise(p * 6.5 + 3.) + .25 * noise(p * 23.)) * uFrost;
+    m.color = mix(m.color, vec3(.60, .80, .96), fr * .72);
+    m.emit = COLD * fr * (.30 + .25 * uWake) + WARM * (uChime * .10 + .05 * uWake) * smoothstep(.0, .12, q.z);
+  } else if (id == BODY) {
+    vec3 q = (p - uBodyPos) * uBody;
+    vec3 fur = mix(vec3(.34, .17, .085), vec3(.54, .30, .15), noise(vec2(atan(q.x, q.z) * 5., q.y * 22.)));
+    float belly = smoothstep(.10, .22, q.z) * smoothstep(.31, .17, length(vec2(q.x * .95, (q.y - .58) * 1.15)));
+    vec3 col = mix(fur, vec3(.86, .73, .54), belly * .9);
+    // three brass buttons on her little jacket
+    vec3 bt = vec3(0., 0., 0.036);
+    float b3 = min(length(q - vec3(0., .82, .305)), min(length(q - vec3(0., .69, .325)), length(q - vec3(.0, .56, .320))));
+    float button = smoothstep(.045, .030, b3) * smoothstep(.15, .25, q.z);
+    col = mix(col, vec3(.58, .38, .11), button);
+    // the keyhole in her back
+    float sock = length(vec2(q.x, q.y - .70)); float backm = smoothstep(-.12, -.25, q.z);
+    float hole = smoothstep(.085, .060, sock) * backm;
+    float ring = smoothstep(.032, .012, abs(sock - .102)) * backm;
+    col = mix(col, vec3(.015, .012, .016), hole);
+    col = mix(col, vec3(.42, .27, .10), ring);
+    m.color = col; m.rough = .55; m.wet = .025; m.thin = .22; m.n = bump(n, p, .035, .05);
+    m.emit = WARM * ring * uHeart * (1.3 + 1.7 * uHeart) + WARM * hole * uHeart * .25;
+  } else if (id == HEAD) {
+    vec3 q = (p - uHeadPos) * uHead;
+    vec3 fur = mix(vec3(.34, .17, .085), vec3(.54, .30, .15), noise(vec2(atan(q.x, q.z) * 5., q.y * 22.)));
+    float muz = smoothstep(.16, .30, q.z) * smoothstep(.06, -.09, q.y);
+    vec3 col = mix(fur, vec3(.88, .76, .58), muz * .9);
+    float cheek = smoothstep(.14, .05, length(q.xy - vec2(sign(q.x) * .175, -.005))) * smoothstep(.15, .22, q.z);
+    col = mix(col, vec3(.82, .38, .32), cheek * (.20 + .45 * clamp(uFace.z, 0., 1.)));
+    // eyelid line: a soft dark edge around each eye
+    float ed = length(vec2(abs(q.x) - .135, q.y - .060)) - .086;
+    col *= 1. - .35 * smoothstep(.018, .0, abs(ed)) * smoothstep(.15, .22, q.z);
+    m.color = col; m.rough = .52; m.wet = .025; m.thin = .25; m.n = bump(n, p, .04, .04);
+  } else if (id == EARIN) {
+    vec3 q = (p - uHeadPos) * uHead;
+    float rr = length(vec2(abs(q.x) - .245, q.y - .270));
+    m.color = mix(vec3(.82, .40, .35), vec3(.92, .58, .50), smoothstep(.10, .02, rr)); m.rough = .6; m.thin = .45;
+  } else if (id == EYE) {
+    vec3 q = (p - uHeadPos) * uHead; float op = clamp(uFace.x, 0., 1.15);
+    vec3 ec = vec3(sign(q.x) * .135, .060, .252), er = vec3(.064, max(.012, .072 * op), .050);
+    vec3 v = normalize((q - ec) / er);
+    vec2 g = vec2(sin(uGaze.x), sin(uGaze.y) * .8);
+    vec2 d = v.xy - g * .55; float rr = length(d);
+    vec3 iris = mix(vec3(.34, .40, .13), vec3(.95, .62, .19), smoothstep(.70, .26, rr));
+    vec3 col = mix(iris, vec3(.018, .012, .014), smoothstep(.37, .30, rr));
+    col = mix(col, vec3(.86, .83, .76), smoothstep(.72, .79, rr));
+    float hl = smoothstep(.17, .07, length(d - vec2(-.22, .26))) + .6 * smoothstep(.09, .04, length(d - vec2(.23, -.17)));
+    col += vec3(1., .96, .88) * hl * 1.3;
+    if (op < .16) col = mix(vec3(.07, .04, .035), col, smoothstep(.03, .16, op));
+    m.color = col; m.rough = .04; m.wet = .05; m.thin = .10;
+    m.emit = iris * .16 * clamp(uFace.w, 0., 1.2) * (1. - smoothstep(.42, .74, rr)) + vec3(1., .95, .84) * hl * (.9 + .7 * clamp(uFace.w, 0., 1.2));
+  } else if (id == NOSE) {
+    m.color = vec3(.30, .11, .10); m.rough = .12; m.wet = .10; m.emit = vec3(.3, .1, .08) * .06;
+  } else if (id == SCARF) {
+    vec3 q = (p - uBodyPos) * uBody;
+    float stripe = smoothstep(.82, .94, abs(fract(length(q.xz) * 8.5 + q.y * 2.4) - .5) * 2.);
+    m.color = mix(vec3(.035, .30, .34), vec3(.82, .72, .48), stripe * .8) * (.8 + .35 * noise(q * 22.));
+    m.rough = .62; m.thin = .35; m.n = bump(n, p, .04, .07);
+    m.emit = vec3(.04, .16, .18) * .10;
+  } else if (id == FOOT) {
+    m.color = mix(vec3(.55, .35, .26), vec3(.79, .63, .49), noise(p * 22.)); m.rough = .5; m.thin = .2;
+  } else if (id == TAIL) {
+    m.color = vec3(.63, .39, .33) * (.82 + .25 * noise(p * 25.)); m.rough = .42; m.thin = .3;
+  } else if (id == KEY) {
+    vec3 q = (p - uKeyPos) * uKeyRot;
+    float gemT = smoothstep(.062, .042, length(q - vec3(0., .112, 0.))) + smoothstep(.052, .034, length(q - vec3(0., 0., 0.)));
+    vec3 gold = mix(vec3(.74, .48, .15), vec3(1., .76, .34), noise(q * 28.));
+    m.color = mix(gold, vec3(.80, .92, 1.), gemT); m.rough = .22; m.wet = .07;
+    float pulse = .82 + .18 * sin(uTime * 5.5);
+    vec3 warmE = mix(WARM, WARM2, smoothstep(0., .3, q.z)) * (.75 + .45 * pulse);
+    m.emit = mix(warmE, vec3(.86, .95, 1.) * 1.35, gemT) * uGlow * (1.0 + .7 * gemT);
+  } else if (id == CRANK || id == BROKEN) {
+    m.color = mix(vec3(.20, .13, .06), vec3(.46, .31, .12), noise(p * 20.)); m.rough = .3; m.wet = .05;
+    m.emit = WARM * .03 * uGlow;
+  } else if (id == ARM) {
+    float hd = min(length(p - uHandL), length(p - uHandR));
+    m.color = mix(vec3(.38, .20, .10), vec3(.83, .69, .50), smoothstep(.16, .06, hd)) * (.85 + .25 * noise(p * 24.));
+    m.rough = .52; m.thin = .25;
+  }
+  return m;
 }
 
-// Small lights in the air: dust near the lamp, and the other flowers that wake up far away.
-const vec3 FAR[9] = vec3[](vec3(1.9, .75, -1.7), vec3(-3.9, 1.0, -1.6), vec3(-.55, 1.0, -3.3), vec3(2.7, 1.2, -3.2), vec3(-5.2, 1.35, -3.0), vec3(.35, 1.1, -4.3), vec3(3.7, 2.2, -4.2), vec3(.2, 2.75, -5.0), vec3(-6.0, 2.1, -5.0));
+// Cold night air. The town plane hides most of it, but it colours the fog.
+vec3 sky(vec3 d) {
+  return mix(vec3(.030, .062, .13), vec3(.012, .022, .055), smoothstep(-.4, .9, d.y));
+}
+
+// Dust in the clock tower: warm near the key, cold and blue away from it, gold in the dawn.
 vec3 sparks(vec3 o, vec3 d, float t) {
   vec3 s = vec3(0);
-  for (int i = 0; i < 9; i++) {
-    float on = smoothstep(float(i), float(i) + 1.6, uWake * 10.6); vec3 v = FAR[i] - o; float k = dot(v, d), q = length(v - d * k);
-    if (k < t) s += on * vec3(1., .55, .2) * exp(-k * FOG) * (7. * smoothstep(.10, .05, q) + .035 / (q * q + .015));
-  }
-  for (int i = 0; i < 26; i++) {
-    vec3 h = vec3(hash(vec2(i, 1)), hash(vec2(i, 2)), hash(vec2(i, 3))), c = vec3(-1.6, .1, -1.3) + vec3(3.4, 1.7, 2.6) * fract(h + uTime * vec3(.008, .012, .006) * (h.zxy + .3)) + .05 * sin(uTime * .9 + h * 40.);
-    vec3 v = c - o; float k = dot(v, d), q = length(v - d * k), l = length(c - uLight);
-    if (k < t) s += (WARM * uGlow * .9 / (l * l + .12) + COLD * .25) * exp(-pow(q / (.005 + .004 * h.x), 2.));
+  for (int i = 0; i < 12; i++) {
+    vec3 h = vec3(hash(vec2(i, 1)), hash(vec2(i, 2)), hash(vec2(i, 3)));
+    vec3 c = vec3(-1.7, .15, -1.0) + vec3(3.4, 2.6, 2.4) * fract(h + uTime * vec3(.004, .005, .003) * (h.zxy + .3)) + .04 * sin(uTime * .8 + h * 40.);
+    vec3 v = c - o; float k = dot(v, d), q = length(v - d * k);
+    if (k > .1 && k < t) {
+      float prox = 1. / (length(c - uKeyPos) * length(c - uKeyPos) + .35);
+      s += (WARM * (uGlow * 1.3 * prox) + COLD * .28 + DAWN * (uDawn * .75)) * exp(-q * q / (.0035 + .004 * h.x));
+    }
   }
   return s;
 }
