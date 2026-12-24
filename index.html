@@ -71,7 +71,15 @@ void main() {
       vec3 md = normalize(vec3(-.32, .72, .62));
       float mf = max(dot(n, md), 0.);
       float mseen = mf > 0. ? shadow(p + n * .015, p + n * .015 + md * 7.) : 0.;
-      sum += k * m.color * COLD * (mf * .62 * mseen + .16 + .12 * max(dot(n, vec3(0, 1, 0)), 0.)) * (.92 + .08 * uDawn);
+      sum += k * m.color * COLD * (mf * 1.05 * mseen + .17 + .12 * max(dot(n, vec3(0, 1, 0)), 0.)) * (.92 + .08 * uDawn);
+      // warm storm lanterns in the belfry (soft, shadowless) and the clock's chime glow on everything near it
+      float fl = .84 + .11 * sin(uTime * 8.7) + .06 * sin(uTime * 21.3 + 1.7);
+      vec3 d1 = vec3(-1.28, 3.50, -2.62) - p, d2 = vec3(1.28, 3.50, -2.62) - p, d3 = vec3(-1.62, .145, -2.36) - p;
+      float lan = max(dot(n, normalize(d1)), 0.) / (dot(d1, d1) + .25) + max(dot(n, normalize(d2)), 0.) / (dot(d2, d2) + .25)
+               + .50 * max(dot(n, normalize(d3)), 0.) / (dot(d3, d3) + .10);
+      sum += k * m.color * WARM * (6.5 * fl * lan);
+      vec3 dc = vec3(0., 3.16, -3.02) - p;
+      sum += k * m.color * vec3(1., .78, .48) * ((uChime * .85 + uClockGlow * .22) * max(dot(n, normalize(dc)), 0.) / (dot(dc, dc) * .38 + .45));
       vec3 townDir = normalize(vec3(0., .30, -1.));
       float tw = max(dot(n, -townDir), 0.) * .7 + .3;
       sum += k * m.color * WARM2 * uTownAmb * (.06 * tw + .02) * (1. - .5 * uDawn);

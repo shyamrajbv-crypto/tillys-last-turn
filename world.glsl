@@ -5,8 +5,12 @@
 //   material(p,n,id) colour, roughness, light of that thing
 //   sky(d)           cold light from far away, and the fog colour
 //   lampColor()      the one warm light (Tilly's clockwork key). Its place is uLight
-//   sparks(o,d,t)    dust and tiny lights in the air
+//   sparks(o,d,t)    snow and dust in the air
 // Every value story.js returns in pose() arrives here as a uniform with a "u" in front.
+//
+// The place: the open belfry at the top of the town clock. Tilly works on the frosty stone
+// terrace under the great dial, its brass gear train and a steep tiled hood. Below her the
+// roofs of the sleeping town climb the hill, and at the end the sun comes up behind them.
 
 uniform float uTime, uGlow, uExpose, uBloom, uWake;
 uniform float uFrost, uSnap, uTownDark, uRelight, uTownAmb, uDawn, uChime;
@@ -18,13 +22,15 @@ uniform mat3 uBody, uHead, uKeyRot, uFootLTurn, uFootRTurn, uBrokenRot;
 uniform vec4 uFace;                 // open, sad, happy, bright
 uniform vec2 uGaze;                 // left-right, up-down, in radians
 
-const float FOG = .030;
-const vec3 WARM = vec3(1., .50, .17), WARM2 = vec3(1., .74, .42), COLD = vec3(.18, .34, .58), DAWN = vec3(1., .66, .36);
+const float FOG = .024;
+const vec3 WARM = vec3(1., .52, .19), WARM2 = vec3(1., .76, .46), COLD = vec3(.17, .33, .58), DAWN = vec3(1., .64, .34);
 const float STAGE = 1., TOWN = 2., CLOCK = 3., RIM = 4., HAND = 5., GEAR = 6., BODY = 7., HEAD = 8., EARIN = 9.,
-            EYE = 10., NOSE = 11., SCARF = 12., FOOT = 13., TAIL = 14., KEY = 15., CRANK = 16., ARM = 17., BROKEN = 18., HUB = 19., LEG = 20.;
+            EYE = 10., NOSE = 11., SCARF = 12., FOOT = 13., TAIL = 14., KEY = 15., CRANK = 16., ARM = 17.,
+            BROKEN = 18., HUB = 19., LEG = 20., IRON = 21., WOOD = 22., STONE = 23., SNOW = 24., ICE = 25.,
+            PROP = 26., LAMP = 27.;
 const vec3 CLKP = vec3(0., 3.22, -3.08);
 const vec3 GEAR_A = vec3(-1.04, 1.42, -1.72), GEAR_B = vec3(1.06, 2.12, -2.04);
-const float TOWNZ = -4.90;
+const float TOWNZ = -8.8;
 
 // ---------- small tools ----------
 float hash(ivec3 q) { uint n = uint(q.x) * 1597334677u ^ uint(q.y) * 3812015801u ^ uint(q.z) * 2798796415u; n = (n ^ (n >> 15)) * 2246822519u; n ^= n >> 13; return float(n >> 8) / 16777216.; }
@@ -41,6 +47,7 @@ float noise(vec3 p) {
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 float smax(float a, float b, float k) { return -smin(-a, -b, k); }
 float ball(vec3 p, vec3 r) { float k = length(p / r); return k * (k - 1.) / length(p / (r * r)); }
+float box(vec3 p, vec3 b, float r) { vec3 q = abs(p) - b + r; return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.) - r; }
 float stick(vec3 p, vec3 a, vec3 b, float ra, float rb) { vec3 q = p - a, d = b - a; float s = clamp(dot(q, d) / dot(d, d), 0., 1.); return length(q - d * s) - mix(ra, rb, s); }
 void add(inout vec2 r, float d, float id) { if (d < r.x) r = vec2(d, id); }
 vec2 turn2(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x + s * p.y, c * p.y - s * p.x); }
@@ -49,123 +56,157 @@ mat3 turned(float turn, float lean, float roll) {
   return mat3(b * f + a * c * e, d * e, -a * f + b * c * e, -b * e + a * c * f, d * f, a * e + b * c * f, a * d, -c, b * d);
 }
 
-// ---------- the stage ----------
+// ---------- the terrace ----------
 float ground(vec2 p) { return 0.; }
 
-float sdStage(vec3 p) {
-  float r = length(p.xz);
-  vec2 d = vec2(r - 1.56, abs(p.y + .17) - .17);
-  return min(max(d.x, d.y), 0.) + length(max(d, 0.));
+// a thick frost-worn flagstone deck on top of the belfry, with a carved stone lip
+float sdDeck(vec3 p) {
+  float d = box(p - vec3(0., -.13, -.85), vec3(2.17, .13, 2.57), .05);
+  d = min(d, box(p - vec3(0., -.275, -.85), vec3(2.26, .055, 2.66), .04));          // moulded cornice
+  d = min(d, box(p - vec3(0., -.37, -.85), vec3(2.10, .055, 2.50), .03));            // lower fillet
+  return d;
 }
 
+// a gear with a toothed rim, five curved spokes and a hub (side = z, axis = z)
 float sdGear(vec3 q, float R, float teeth, float ang) {
   q.xy = turn2(q.xy, ang);
   float r = length(q.xy), a = atan(q.y, q.x);
-  float tooth = smoothstep(-.35, .35, cos(a * teeth));
-  float outer = R * (.85 + .15 * tooth);
-  float d = r - outer;
-  d = max(d, -(r - R * .16));                                    // centre hole
-  for (int i = 0; i < 5; i++) {                                  // five round windows in the gear
-    float a0 = float(i) * 1.25664 + (R > .7 ? .3 : 0.);
-    vec2 c = vec2(cos(a0), sin(a0)) * R * .56;
-    d = max(d, -(length(q.xy - c) - R * .20));
+  float tooth = smoothstep(-.30, .30, cos(a * teeth));
+  float rimIn = R * (.80 - .025 * tooth), rimOut = R * (.86 + .14 * tooth);
+  float rim = max(r - rimOut, rimIn - r);
+  float hub = max(r - R * .26, -(r - R * .10));
+  float spoke = 1e3;                                                               // five fat spokes with a gentle curve
+  for (int i = 0; i < 5; i++) {
+    float a0 = float(i) * 1.25664 + .22 * (r / R - .55) * 2.2;
+    vec2 d = vec2(cos(a0), sin(a0));
+    vec2 rel = q.xy - d * R * .52; rel -= d * dot(rel, d);
+    spoke = min(spoke, max(abs(dot(rel, vec2(-d.y, d.x))) - R * .070, abs(dot(q.xy, d)) - R * .40));
   }
-  return max(d * .8, abs(q.z) - .105);
+  float body = min(rim, min(hub, spoke));
+  float z = abs(q.z) - .060 - .018 * smoothstep(R * .8, R, r);
+  return max(body * .92, z * .9) * .86;
 }
 
 float sdClock(vec3 p, inout vec2 r) {
   vec3 q = p - CLKP;
-  float bd = length(q) - 1.7; if (bd > .12) { r.x = min(r.x, bd); return bd; }
-  add(r, max(length(q.xy) - 1.235, abs(q.z) - .10), CLOCK);
-  add(r, max(abs(length(q.xy) - 1.32) - .085, abs(q.z) - .185) * .9, RIM);
-  // the two hands, in the plane of the dial
-  vec3 hq = q; hq.z -= .205;
+  float bd = length(q) - 1.72; if (bd > .15) { r.x = min(r.x, bd); return bd; }
+  // enamel dial with a bevelled edge
+  add(r, max(length(q.xy) - 1.235, abs(q.z) - .095) * .95, CLOCK);
+  add(r, max(abs(length(q.xy) - 1.31) - .085, abs(q.z + .01) - .165) * .92, RIM);
+  // the two hands, in the plane above the dial
+  vec3 hq = q; hq.z -= .195;
   for (int i = 0; i < 2; i++) {
-    float a = i == 0 ? uHourAng : uMinAng, len = i == 0 ? .68 : 1.02, th = i == 0 ? .060 : .044;
+    float a = i == 0 ? uHourAng : uMinAng, len = i == 0 ? .66 : 1.02, th = i == 0 ? .058 : .042;
     vec2 dir = vec2(sin(a), cos(a)), side = vec2(dir.y, -dir.x);
     float u = dot(hq.xy, dir), v = dot(hq.xy, side);
-    float uc = clamp(u, -.14, len), w = mix(th, th * .45, clamp(u / len, 0., 1.));
-    float dd = length(vec2(u - uc, v)) - w;
-    add(r, max(dd, abs(hq.z) - .035) * .9, HAND);
+    float uc = clamp(u, -.17, len), w = mix(th, th * .40, clamp(u / len, 0., 1.));
+    // spade tip on the hour hand, a slim point on the minute hand
+    float tip = length(vec2(u - len, v * 1.6)) - (i == 0 ? .072 : .045);
+    float dd = min(length(vec2(u - uc, v)) - w, tip);
+    add(r, max(dd, abs(hq.z) - .032) * .9, HAND);
   }
-  add(r, length(hq - vec3(0., 0., .015)) - .105, RIM);
+  add(r, length(hq - vec3(0., 0., .012)) - .098, RIM);
+  add(r, ball(hq - vec3(0., 0., .065), vec3(.044, .044, .036)), RIM);
   return bd;
 }
 
 void tilly(vec3 p, inout vec2 r) {
-  float bd = length(p - uBodyPos - vec3(0., .88, 0.)) - 1.25;
+  float bd = length(p - uBodyPos - vec3(0., .88, 0.)) - 1.28;
   if (bd > .25) { r.x = min(r.x, bd); return; }
   vec3 b = (p - uBodyPos) * uBody;
-  // hips, waist, chest: a little body that stands on legs, with a flared coat hem
-  float torso = ball(b - vec3(0., .43, 0.), vec3(.295, .220, .250));
-  torso = smin(torso, ball(b - vec3(0., .65, -.005), vec3(.268, .275, .232)), .10);
-  torso = smin(torso, ball(b - vec3(0., .84, 0.), vec3(.300, .175, .215)), .09);
+  // tailored coat: shoulders, cinched waist, flared skirt, hem
+  float torso = ball(b - vec3(0., .845, 0.), vec3(.292, .175, .205));
+  torso = smin(torso, ball(b - vec3(0., .675, -.005), vec3(.232, .155, .186)), .105);
+  torso = smin(torso, ball(b - vec3(0., .485, 0.), vec3(.312, .215, .248)), .085);
   add(r, torso * .88, BODY);
-  vec3 hq = b - vec3(0., .348, 0.);
-  add(r, (length(vec2(length(hq.xz * vec2(1., 1.07)) - .258, hq.y)) - .021) * .9, BODY);
+  vec3 hq = b - vec3(0., .322, 0.);
+  add(r, (length(vec2(length(hq.xz * vec2(1., 1.06)) - .307, hq.y)) - .026) * .9, BODY);
+  // the coat's rolled collar behind the scarf
+  vec3 cq = b - vec3(0., .985, -.03);
+  add(r, (length(vec2(length(cq.xz * vec2(1., .90)) - .205, cq.y * 1.2)) - .050) * .88, BODY);
   // legs: fur trousers from each hip down to the planted boot
   for (int i = 0; i < 2; i++) {
     vec3 foot = i == 0 ? uFootL : uFootR;
-    vec3 hip = uBodyPos + uBody * vec3(i == 0 ? .130 : -.130, .375, 0.);
+    vec3 hip = uBodyPos + uBody * vec3(i == 0 ? .128 : -.128, .36, 0.);
     vec3 ank = foot + vec3(0., .105, 0.);
-    vec3 mid = mix(hip, ank, .52) + vec3(0., 0., .032);
-    float leg = min(stick(p, hip, mid, .100, .086), stick(p, mid, ank, .086, .078));
+    vec3 mid = mix(hip, ank, .52) + vec3(0., 0., .034);
+    float leg = min(stick(p, hip, mid, .098, .084), stick(p, mid, ank, .084, .076));
     add(r, leg * .9, LEG);
   }
   // scarf wrapped round her neck, with a knot and two loose ends
   vec3 sq = b - vec3(0., 1.000, .005);
-  add(r, (length(vec2(length(sq.xz * vec2(1., .94)) - .248, sq.y)) - .068 + .010 * sin(atan(sq.z, sq.x) * 3. + sq.y * 40.)) * .85, SCARF);
-  add(r, ball(b - vec3(-.200, .972, .195), vec3(.086, .076, .076)) * .88, SCARF);
-  vec3 s0 = vec3(-.212, .962, .205), s1 = vec3(-.272 + uScarf * .05, .79, .286), s2 = vec3(-.302 + uScarf * .11, .575, .316);
-  vec3 s3 = vec3(-.092, .952, .232), s4 = vec3(-.082 + uScarf * .04, .80, .300), s5 = vec3(-.062 + uScarf * .08, .685, .330);
-  add(r, min(stick(b, s0, s1, .062, .056), stick(b, s1, s2, .056, .046)) * .88, SCARF);
-  add(r, min(stick(b, s3, s4, .052, .048), stick(b, s4, s5, .046, .038)) * .88, SCARF);
+  add(r, (length(vec2(length(sq.xz * vec2(1., .94)) - .238, sq.y)) - .070 + .009 * sin(atan(sq.z, sq.x) * 3. + sq.y * 40.)) * .85, SCARF);
+  add(r, ball(b - vec3(-.192, .966, .190), vec3(.090, .078, .078)) * .88, SCARF);
+  vec3 s0 = vec3(-.205, .956, .202), s1 = vec3(-.262 + uScarf * .05, .79, .286), s2 = vec3(-.294 + uScarf * .11, .575, .316);
+  vec3 s3 = vec3(-.088, .946, .228), s4 = vec3(-.078 + uScarf * .04, .80, .300), s5 = vec3(-.058 + uScarf * .08, .685, .330);
+  add(r, min(stick(b, s0, s1, .064, .056), stick(b, s1, s2, .056, .046)) * .88, SCARF);
+  add(r, min(stick(b, s3, s4, .054, .048), stick(b, s4, s5, .046, .038)) * .88, SCARF);
   // long tail curling behind her
   vec3 t0 = vec3(.0, .38, -.24), t1 = vec3(.0 + uTail * .04, .26, -.47), t2 = vec3(.25 + uTail * .10, .21, -.62),
        t3 = vec3(.45 + uTail * .17, .34, -.55), t4 = vec3(.51 + uTail * .23, .53, -.39);
-  float tailD = min(min(stick(b, t0, t1, .056, .047), stick(b, t1, t2, .047, .037)),
-                    min(stick(b, t2, t3, .037, .028), stick(b, t3, t4, .028, .019)));
-  add(r, min(tailD, length(b - t4) - .021) * .85, TAIL);
-  // boots: toe, heel, fur cuff — locked to the floor
+  float tailD = min(min(stick(b, t0, t1, .060, .050), stick(b, t1, t2, .050, .040)),
+                    min(stick(b, t2, t3, .040, .031), stick(b, t3, t4, .031, .022)));
+  add(r, min(tailD, length(b - t4) - .025) * .85, TAIL);
+  // boots: toe, heel, folded cuff — locked to the floor
   for (int i = 0; i < 2; i++) {
     vec3 foot = i == 0 ? uFootL : uFootR; mat3 FT = i == 0 ? uFootLTurn : uFootRTurn;
     vec3 f = (p - foot) * FT;
-    float boot = ball(f - vec3(0., .062, .030), vec3(.102, .064, .172));
-    boot = smin(boot, ball(f - vec3(0., .074, -.070), vec3(.078, .078, .082)), .05);
+    float boot = ball(f - vec3(0., .062, .030), vec3(.104, .064, .174));
+    boot = smin(boot, ball(f - vec3(0., .078, -.072), vec3(.080, .082, .084)), .05);
+    boot = smin(boot, ball(f - vec3(0., .130, -.028), vec3(.075, .060, .074)), .04);
     add(r, boot * .86, FOOT);
-    add(r, ball(f - vec3(0., .150, -.062), vec3(.092, .034, .094)) * .88, FOOT);
+    add(r, ball(f - vec3(0., .152, -.050), vec3(.096, .034, .098)) * .88, FOOT);
   }
-  // arms: puffed sleeve, cuff and paw
+  // arms: puffed sleeve from the shoulder, fur cuff, mitten paw with a thumb
   for (int i = 0; i < 2; i++) {
     vec3 sh = i == 0 ? uShoulderL : uShoulderR, hd = i == 0 ? uHandL : uHandR;
     vec3 d = normalize(hd - sh);
-    float arm = smin(ball(p - (sh + d * .035), vec3(.100, .095, .100)), stick(p, sh + d * .03, hd, .082, .062), .05);
+    float arm = smin(ball(p - (sh + d * .040), vec3(.112, .104, .108)), stick(p, sh + d * .035, hd - d * .055, .090, .066), .055);
     add(r, arm * .88, ARM);
-    add(r, ball(p - (hd - d * .060), vec3(.074, .074, .074)) * .90, ARM);
-    add(r, ball(p - hd, vec3(.082, .076, .078)) * .88, ARM);
+    add(r, ball(p - (hd - d * .078), vec3(.082, .078, .082)) * .88, ARM);
+    vec3 side = normalize(cross(d, vec3(0., 1., 0.)));
+    add(r, ball(p - (hd - side * (i == 0 ? .040 : -.040) - d * .010), vec3(.042, .046, .042)) * .86, ARM);
+    add(r, ball(p - hd, vec3(.080, .074, .076)) * .88, ARM);
   }
   // head: round skull, white muzzle, fluffy cheeks, ears, eyes, little nose, eyebrows and whiskers
   vec3 q = (p - uHeadPos) * uHead;
-  float hd = length(q) - .56;
+  float hd = length(q) - .58;
   if (hd < .16) {
-    float head = smin(ball(q, vec3(.288, .278, .272)), ball(q - vec3(0., -.060, .205), vec3(.190, .150, .205)), .11);
-    head = smin(head, ball(q - vec3(.150, -.085, .130), vec3(.135, .115, .130)), .09);
-    head = smin(head, ball(q - vec3(-.150, -.085, .130), vec3(.135, .115, .130)), .09);
+    float head = smin(ball(q, vec3(.288, .278, .272)), ball(q - vec3(0., -.062, .205), vec3(.190, .148, .202)), .11);
+    head = smin(head, ball(q - vec3(.152, -.086, .128), vec3(.132, .112, .128)), .09);
+    head = smin(head, ball(q - vec3(-.152, -.086, .128), vec3(.132, .112, .128)), .09);
     add(r, head * .86, HEAD);
+    // cheek fur tufts, a crown tuft and inner-ear fluff
+    for (int i = 0; i < 3; i++) {
+      float k = float(i) - 1., s = i == 0 ? 1. : 1.;
+      vec3 ca = vec3(.246, -.070 + k * .050, .095 + .015 * k), cb = vec3(.350 + .020 * abs(k), -.060 + k * .105, .050 + .030 * k);
+      add(r, stick(q, ca, cb, .040, .006) * .9, HEAD);
+      vec3 ca2 = vec3(-.246, -.070 + k * .050, .095 + .015 * k), cb2 = vec3(-.350 - .020 * abs(k), -.060 + k * .105, .050 + .030 * k);
+      add(r, stick(q, ca2, cb2, .040, .006) * .9, HEAD);
+    }
+    add(r, stick(q, vec3(.010, .262, .020), vec3(.055, .338, .005), .034, .006) * .9, HEAD);
+    add(r, stick(q, vec3(-.025, .262, .010), vec3(-.075, .326, -.010), .030, .006) * .9, HEAD);
     for (int i = 0; i < 2; i++) {
       float s = float(i) * 2. - 1.;
-      add(r, ball(q - vec3(s * .228, .292, -.040), vec3(.132, .190, .054)) * .86, HEAD);
-      add(r, ball(q - vec3(s * .240, .288, .003), vec3(.082, .130, .034)) * .86, EARIN);
-      float op = clamp(uFace.x, 0., 1.15);
-      vec3 er = vec3(.056, max(.010, .062 * op), .046);
-      add(r, ball(q - vec3(s * .128, .066, .262), er) * .84, EYE);
-      add(r, ball(q - vec3(s * .132, .156, .212), vec3(.070, .019, .026)) * .9, HEAD);
+      add(r, ball(q - vec3(s * .228, .290, -.040), vec3(.126, .180, .052)) * .86, HEAD);
+      add(r, ball(q - vec3(s * .238, .286, .003), vec3(.076, .122, .032)) * .86, EARIN);
+      add(r, stick(q, vec3(s * .195, .230, .030), vec3(s * .170, .300, .052), .032, .006) * .9, HEAD);
+      add(r, stick(q, vec3(s * .250, .225, .028), vec3(s * .290, .300, .045), .030, .006) * .9, HEAD);
+      float op = clamp(uFace.x, 0., 1.15), shut = 1. - smoothstep(0., .58, op), wide = clamp((op - 1.) * 2.5, 0., 1.);
+      vec3 le = q - vec3(s * .124, .066, .226), er = vec3(.050, max(.011, .054 * op), .040), lr = vec3(.057, .059, .047);
+      add(r, ball(le, er) * .84, EYE);
+      float hU = mix(.30 - .34 * uFace.y + .16 * wide, -.55, shut), hL = mix(-.80 + .36 * clamp(uFace.z, 0., 1.), .55, shut);
+      add(r, max(ball(le, lr), hU * lr.y - le.y) * .88, HEAD);
+      add(r, max(ball(le, lr), le.y - hL * lr.y) * .88, HEAD);
+      add(r, stick(q, vec3(s * .080, .150 - .020 * uFace.y + .008 * uFace.z, .236), vec3(s * .178, .172 + .012 * uFace.z - .008 * uFace.y, .194), .0125, .0055) * .9, HEAD);
+      vec3 tb = q - vec3(s * .0105, -.139, .373);
+      add(r, box(tb, vec3(.0085, .015, .0075), .004) * .9, HEAD);
     }
-    add(r, ball(q - vec3(0., -.040, .403), vec3(.039, .032, .035)) * .85, NOSE);
+    add(r, ball(q - vec3(0., -.040, .404), vec3(.039, .031, .033)) * .85, NOSE);
     for (int i = 0; i < 3; i++) {
       float k = float(i) - 1.;
-      add(r, stick(q, vec3(.100, -.100 + k * .020, .335), vec3(.300, -.075 + k * .045 - .012 * k * k, .258 + k * .010), .0040, .0016) * .9, HEAD);
-      add(r, stick(q, vec3(-.100, -.100 + k * .020, .335), vec3(-.300, -.075 + k * .045 - .012 * k * k, .258 + k * .010), .0040, .0016) * .9, HEAD);
+      add(r, stick(q, vec3(.100, -.100 + k * .020, .335), vec3(.304, -.076 + k * .045 - .012 * k * k, .252 + k * .010), .0032, .0010) * .9, HEAD);
+      add(r, stick(q, vec3(-.100, -.100 + k * .020, .335), vec3(-.304, -.076 + k * .045 - .012 * k * k, .252 + k * .010), .0032, .0010) * .9, HEAD);
     }
   } else r.x = min(r.x, hd);
 }
@@ -175,33 +216,196 @@ float sdKeyB(vec3 q) {
   float shaft = stick(q, vec3(0., 0., -.02), vec3(0., 0., .42), .036, .026);
   vec3 b1 = q - vec3(.052, 0., .355); float bit1 = max(max(abs(b1.x) - .032, abs(b1.y) - .022), abs(b1.z) - .050);
   vec3 b2 = q - vec3(.068, 0., .285); float bit2 = max(max(abs(b2.x) - .026, abs(b2.y) - .019), abs(b2.z) - .032);
-  return min(min(ring, shaft), min(bit1, bit2));
+  float pearl = length(q) - .028;
+  return min(min(ring, shaft), min(min(bit1, bit2), pearl));
+}
+
+// ---------- the belfry around the clock ----------
+void belfry(vec3 p, inout vec2 r) {
+  float bb = length(p - vec3(0., 3.4, -3.0)) - 4.25;
+  if (bb > .3) { r.x = min(r.x, bb); return; }
+  // big carved oak posts, top beam, sill beam and braces
+  float wood = box(p - vec3(1.72, 2.50, -3.02), vec3(.105, 2.55, .115), .022);
+  wood = min(wood, box(p - vec3(-1.72, 2.50, -3.02), vec3(.105, 2.55, .115), .022));
+  wood = min(wood, box(p - vec3(0., 4.86, -3.02), vec3(2.10, .125, .130), .028));
+  wood = min(wood, box(p - vec3(0., .085, -2.98), vec3(2.06, .095, .115), .025));
+  wood = min(wood, stick(p, vec3(1.72, 4.02, -3.03), vec3(.62, 4.80, -3.03), .072, .062) * .9);
+  wood = min(wood, stick(p, vec3(-1.72, 4.02, -3.03), vec3(-.62, 4.80, -3.03), .072, .062) * .9);
+  if (wood < .22) add(r, wood * .92, WOOD); else r.x = min(r.x, wood);
+  // square stone plinths under the posts
+  for (int i = 0; i < 2; i++) {
+    float sx = i == 0 ? 1.72 : -1.72;
+    float pl = box(p - vec3(sx, .13, -3.02), vec3(.17, .15, .17), .03);
+    add(r, pl * .9, STONE);
+    add(r, ball(p - vec3(sx, .315, -3.02), vec3(.155, .075, .158)) * .9, SNOW);
+  }
+  // roof hood: steep snowy tiles over the dial, bargeboards and a little iron finial
+  if (abs(p.x) < 2.55 && p.y > 4.55 && p.y < 6.75 && p.z > -3.9 && p.z < -2.25) {
+    float surf = 6.18 - .61 * abs(p.x);
+    float slab = max(abs(p.y - surf + .055) * .82 - .050, abs(p.z + 3.12) - .56);
+    slab = max(slab, abs(p.x) - 2.32);
+    add(r, slab * .9, STONE);                                                     // dark tiles / underside
+    // snow blanket on the roof
+    float sn = max(abs(p.y - surf - .055) * .82 - (.045 + .018 * sin(p.x * 7. + p.z * 9.)), abs(p.z + 3.12) - .53);
+    sn = max(sn, abs(p.x) - 2.28);
+    add(r, sn * .85, SNOW);
+    // bargeboard timber rim along the gable edge
+    float bg = max(abs(abs(p.y - surf + .04) * .82 - .0) - .065, abs(p.z + 2.575) - .050);
+    bg = max(bg, abs(p.x) - 2.34);
+    add(r, bg * .9, WOOD);
+  }
+  add(r, stick(p, vec3(0., 6.23, -3.10), vec3(0., 6.72, -3.10), .026, .012) * .9, IRON);
+  add(r, length(p - vec3(0., 6.74, -3.10)) - .045, IRON);
+  // carved circular stone rosette that holds the dial like a rose window
+  vec3 rq = p - vec3(0., 3.22, -3.23);
+  float rr = length(rq.xy);
+  float ring = max(abs(rr - 1.71) - .155, abs(rq.z) - .135) * .9;
+  add(r, ring, STONE);
+  float back = max(rr - 1.60, abs(rq.z + .075) - .060) * .9;
+  add(r, back, STONE);
+  // eight little carved bosses round the rosette
+  if (rr > 1.45 && rr < 2.02 && abs(rq.z) < .3) {
+    float aa = atan(rq.y, rq.x), seg = 6.28318 / 16.;
+    float off = (fract(aa / seg + .5) - .5) * seg * rr;
+    add(r, ball(rq - vec3(cos(floor(aa / seg + .5) * seg), sin(floor(aa / seg + .5) * seg), .0) * 1.71 + vec3(0., 0., .12), vec3(.070, .070, .050)), STONE);
+    float bead = length(vec2(off, abs(rr - 1.86) - .0)) - .0;
+    add(r, max(abs(off) - .060, max(abs(rr - 1.71) - .185, abs(rq.z - .12) - .045)) * .9, STONE);
+  }
+  // axles and bearing plates for the two gear wheels
+  for (int i = 0; i < 2; i++) {
+    vec3 gc = i == 0 ? GEAR_A : GEAR_B;
+    float ax = stick(p, gc + vec3(0., 0., .05), gc + vec3(0., 0., -1.47), i == 0 ? .098 : .118, .090) * .9;
+    add(r, ax, IRON);
+    float plate = max(length(p.xy - gc.xy) - (i == 0 ? .20 : .25), abs(p.z + 3.115) - .045) * .9;
+    add(r, plate, IRON);
+    float boss = max(length(p.xy - gc.xy) - (i == 0 ? .10 : .125), abs(p.z + 2.86) - .24) * .9;
+    add(r, boss, IRON);
+  }
+  // the crank's tall iron pedestal on the terrace, with its bearing block under the hub
+  float ped = max(length(p.xz - vec2(.68, -.325)) - .165, abs(p.y - .045) - .045) * .85;
+  ped = min(ped, stick(p, vec3(.68, .09, -.325), vec3(.68, 1.02, -.325), .066, .046) * .9);
+  float knop = ball(p - vec3(.68, .56, -.325), vec3(.090, .055, .090));
+  ped = min(ped, knop * .9);
+  ped = min(ped, box(p - vec3(.68, 1.16, -.345), vec3(.105, .105, .058), .028) * .9);
+  ped = min(ped, max(length(p.xy - vec2(.68, 1.16)) - .155, abs(p.z + .305) - .025) * .9);
+  if (ped < .22) add(r, ped, IRON); else r.x = min(r.x, ped);
+  // a shaft from the hub back up to the gear frame, with turned collars
+  vec3 sa = uCrankHub, sb = uCrankHub + vec3(.18, .35, -2.65);
+  vec3 sdv = normalize(sb - sa);
+  float shft = stick(p, sa + sdv * .10, sb, .052, .086) * .9;
+  float coll = 1e3;
+  for (int i = 0; i < 4; i++) coll = min(coll, stick(p, sa + sdv * (.22 + .42 * float(i)), sa + sdv * (.34 + .42 * float(i)), .082, .082) * .9);
+  add(r, min(shft, coll), IRON);
+  // dangling chains and counterweights either side of the dial
+  for (int i = 0; i < 2; i++) {
+    float cx = i == 0 ? -1.92 : 1.92, cz = -2.82;
+    if (abs(p.x - cx) < .22 && abs(p.z - cz) < .20 && p.y > 2.15 && p.y < 4.85) {
+      float chain = stick(p, vec3(cx, 4.78, cz), vec3(cx, 2.64, cz), .020, .020);
+      float wt = max(length(p.xz - vec2(cx, cz)) - .105, abs(p.y - 2.50) - .16);
+      float cap = max(length(p.xz - vec2(cx, cz)) - .120, abs(p.y - 2.69) - .026);
+      add(r, min(chain, min(wt, cap)) * .9, IRON);
+      add(r, ball(p - vec3(cx, 2.695, cz), vec3(.118, .040, .118)) * .9, SNOW);
+    }
+  }
+  // icicles hanging from the hood's front eave
+  if (p.z > -2.75 && p.z < -2.45 && p.y < 4.90 && p.y > 4.10 && abs(p.x) < 2.28) {
+    for (int i = 0; i < 10; i++) {
+      float fi = float(i), hx = -2.08 + fi * .46 + .09 * sin(fi * 3.1 + .7);
+      float len = .10 + .13 * fract(sin(fi * 7.3 + 1.7) * 4375.5);
+      vec3 top = vec3(hx, 6.18 - .61 * abs(hx) - .145, -2.565);
+      add(r, stick(p, top, top - vec3(0., len, 0.), .030, .004) * .8, ICE);
+    }
+  }
+  // hanging storm lanterns from the top beam
+  for (int i = 0; i < 2; i++) {
+    float lx = i == 0 ? -1.28 : 1.28, lz = -2.70;
+    float chain = stick(p, vec3(lx, 4.77, -2.86), vec3(lx, 3.72, lz), .012, .012) * .9;
+    add(r, chain, IRON);
+    float cap = max(length(p.xz - vec2(lx, lz)) - .125, abs(p.y - 3.63) - .060) * .9;
+    cap = min(cap, max(length(p.xz - vec2(lx, lz)) - .055 + .035 * smoothstep(3.70, 3.82, p.y), abs(p.y - 3.745) - .070) * .9);
+    float glass = max(length(p.xz - vec2(lx, lz)) - .088, abs(p.y - 3.51) - .105) * .9;
+    float basep = max(length(p.xz - vec2(lx, lz)) - .100, abs(p.y - 3.40) - .022) * .9;
+    add(r, min(cap, basep), IRON);
+    add(r, glass, LAMP);
+    add(r, ball(p - vec3(lx, 3.795, lz), vec3(.075, .035, .075)) * .9, SNOW);
+  }
+  // snow banked on the top beam and the sill
+  if (abs(p.x) < 2.05 && p.y > 4.93 && p.y < 5.16 && p.z > -3.2 && p.z < -2.82) {
+    for (int i = 0; i < 5; i++) {
+      float fi = float(i), hx = -1.62 + fi * .81 + .10 * sin(fi * 2.3);
+      add(r, ball(p - vec3(hx, 5.005, -3.01), vec3(.42 + .08 * fract(fi * .41), .055 + .02 * fract(fi * .73), .13)) * .9, SNOW);
+    }
+  }
+}
+
+// loose things on the terrace: books, an oil can, a cog, a lantern and a coil of chain
+void props(vec3 p, inout vec2 r) {
+  if (p.y > .55 || p.z > .2 || p.z < -2.95 || abs(p.x) > 2.05) { r.x = min(r.x, max(.2, max(p.y - .55, max(p.z - .2, -2.95 - p.z)))); return; }
+  // two stacked books
+  mat3 br = turned(.35, 0., 0.);
+  vec3 b1 = (p - vec3(-1.42, .045, -1.05)) * br; float book = box(b1, vec3(.15, .035, .21), .012);
+  vec3 b2 = (p - vec3(-1.39, .110, -1.02)) * turned(.55, 0., 0.); book = min(book, box(b2, vec3(.13, .030, .185), .012));
+  // little oil can
+  float can = max(length(p.xz - vec2(1.38, -.80)) - .075, abs(p.y - .085) - .085) * .9;
+  can = min(can, stick(p, vec3(1.38, .165, -.80), vec3(1.30, .27, -.77), .026, .010) * .9);
+  can = min(can, max(length(p.xz - vec2(1.38, -.80)) - .045, abs(p.y - .185) - .030) * .9);
+  // a spare cog lying flat, half snowed in
+  vec3 cg = p - vec3(-.98, .045, -1.62);
+  vec3 cgt = vec3(cg.x, -cg.z, cg.y); float cog = sdGear(cgt, .165, 12., .4);
+  // a coil of chain at the foot of the back post
+  vec3 chq = p - vec3(1.46, .045, -2.35);
+  float coil = length(vec2(length(chq.xz * vec2(1., 1.08)) - .135, chq.y)) - .032;
+  coil = min(coil, length(vec2(length((chq - vec3(0., .055, 0.)).xz) - .118, chq.y - .055)) - .030);
+  // small storm lantern, lit, near the left post
+  vec3 lq = p - vec3(-1.62, 0., -2.42);
+  float lbase = max(length(lq.xz) - .090, abs(lq.y - .025) - .025) * .9;
+  float lglass = max(length(lq.xz) - .062, abs(lq.y - .135) - .085) * .9;
+  float lcap = max(length(lq.xz) - .085, abs(lq.y - .235) - .025) * .9;
+  float lring = length(vec2(length(lq.xz) - .07, lq.y - .285)) - .010;
+  add(r, book * .95, PROP);
+  add(r, can * .92, PROP);
+  add(r, cog, PROP);
+  add(r, coil * .9, IRON);
+  add(r, min(lbase, min(lcap, lring)) * .9, IRON);
+  add(r, lglass, LAMP);
 }
 
 vec2 map(vec3 p) {
-  vec2 r = vec2(sdStage(p), STAGE);
+  vec2 r = vec2(sdDeck(p), STAGE);
+  // the terrace edge drops into the night: only pad the outside
+  if (p.y < -.55) r.x = min(r.x, p.y + .55);
+  // snow drifted against the back corners and the posts
+  if (abs(p.x) < 2.1 && p.z < 1.65 && p.z > -3.35 && p.y > -.02 && p.y < .22) {
+    float sn = ball(p - vec3(-1.92, .02, -1.35), vec3(.26, .105, .95));
+    sn = min(sn, ball(p - vec3(1.93, .02, -1.55), vec3(.24, .095, .85)));
+    sn = min(sn, ball(p - vec3(-.95, .015, -2.88), vec3(.95, .085, .26)));
+    sn = min(sn, ball(p - vec3(1.05, .015, -2.84), vec3(.80, .075, .28)));
+    sn = min(sn, ball(p - vec3(-1.20, .015, 1.48), vec3(.80, .050, .20)));
+    sn = min(sn, ball(p - vec3(-1.68, .02, -2.25), vec3(.22, .09, .40)));
+    add(r, sn * .9, SNOW);
+  }
   add(r, p.z - TOWNZ, TOWN);
+  belfry(p, r);
   sdClock(p, r);
-  float gd = length(p - GEAR_A) - .92; if (gd < .2) add(r, sdGear(p - GEAR_A, .66, 11., uGearA), GEAR); else r.x = min(r.x, gd);
-  gd = length(p - GEAR_B) - 1.08; if (gd < .2) add(r, sdGear(p - GEAR_B, .80, 15., uGearB), GEAR); else r.x = min(r.x, gd);
+  // the two great wheels of the clock train
+  float gd = length(p - GEAR_A) - .96; if (gd < .22) add(r, sdGear(p - GEAR_A, .66, 11., uGearA), GEAR); else r.x = min(r.x, gd);
+  gd = length(p - GEAR_B) - 1.10; if (gd < .22) add(r, sdGear(p - GEAR_B, .80, 15., uGearB), GEAR); else r.x = min(r.x, gd);
   tilly(p, r);
-
+  props(p, r);
   // the warm clockwork key
-  vec3 kq = (p - uKeyPos) * uKeyRot; float kb = length(kq) - .55;
+  vec3 kq = (p - uKeyPos) * uKeyRot; float kb = length(kq) - .56;
   if (kb < .15) add(r, sdKeyB(kq) * .85, KEY); else r.x = min(r.x, kb);
-
-  // crank: the hub set in the clock wall, the axle behind it, the arm and its red grip, and the piece that snaps off
+  // the crank: its hub, the handle (which snaps off), and later the bare hub
   float hub = max(length(p.xy - uCrankHub.xy) - .134, abs(p.z - uCrankHub.z) - .072) * .85;
   add(r, hub, HUB);
-  add(r, stick(p, uCrankHub, uCrankHub + vec3(.18, .35, -2.65), .056, .105) * .9, HUB);
   if (uCrankOn > .01) {
-    add(r, stick(p, uCrankHub, uCrankHandle, .062, .048) * .9, CRANK);
-    add(r, length(p - uCrankHandle) - .098, CRANK);
+    add(r, stick(p, uCrankHub, uCrankHandle, .046, .040) * .9, CRANK);
+    add(r, stick(p, uCrankHandle - vec3(0., 0., .055), uCrankHandle + vec3(0., 0., .075), .086, .082) * .9, CRANK);
   }
   if (uSnap > .01) {
     vec3 bq = (p - uBrokenPos) * uBrokenRot; float bb = length(bq) - .38;
     if (bb < .15) {
-      float piece = min(length(bq) - .094, stick(bq, vec3(0., -.025, 0.), vec3(0., -.24, 0.), .050, .040) * .9);
+      float piece = min(stick(bq, vec3(0., 0., 0.), vec3(0., -.075, 0.), .052, .048) * .9, stick(bq, vec3(0., -.075, -.045), vec3(0., -.075, .075), .080, .078) * .9);
       add(r, piece, BROKEN);
     } else r.x = min(r.x, bb);
   }
@@ -219,530 +423,772 @@ vec3 furBump(vec3 n, vec3 q, vec3 sc, float amt) {
   vec3 g = vec3(noise(p + vec3(.15, 0, 0)), noise(p + vec3(0, .15, 0)), noise(p + vec3(0, 0, .15))) - k;
   return normalize(n - amt * 22. * (g - n * dot(g, n)));
 }
-vec3 lampColor() { return WARM * uGlow * 6.0; }
+vec3 lampColor() { return WARM * uGlow * 5.6; }
 
-// ---- the town: two rows of crooked timber houses, snowy gables, chimneys, mullioned windows, a church spire and quay lamps
-void townRow(float x, float y, float w, float seed, float far, out vec3 col, out vec3 em, out float a) {
-  col = vec3(0.); em = vec3(0.); a = 0.;
+// ---------- the town below the belfry, painted on the far night ----------
+vec3 townWall(float h) {
+  if (h < .15) return vec3(.070, .105, .165);
+  if (h < .29) return vec3(.065, .135, .150);
+  if (h < .45) return vec3(.235, .195, .140);
+  if (h < .60) return vec3(.210, .125, .105);
+  if (h < .77) return vec3(.135, .160, .205);
+  if (h < .89) return vec3(.180, .135, .095);
+  return vec3(.110, .080, .060);
+}
+
+// One row of crooked gabled houses. p is the place on the far plane; w = house pitch.
+// base = foot of the walls, wh = wall height range, rh = roof height range.
+void rowPaint(vec2 p, float w, float seed, float base, vec2 wh, vec2 rh, float haze, float detail, float scale,
+              out vec3 rc, out vec3 re, out float a) {
+  rc = vec3(0.); re = vec3(0.); a = 0.;
+  float x = p.x, y = p.y;
   float sx = x / w + seed * 5.37, i = floor(sx), f = fract(sx);
   float h1 = hash(vec2(i, seed + 1.)), h2 = hash(vec2(i, seed + 2.)), h3 = hash(vec2(i, seed + 3.)),
-        h4 = hash(vec2(i, seed + 4.)), h5 = hash(vec2(i, seed + 5.)), h6 = hash(vec2(i, seed + 6.)), h7 = hash(vec2(i, seed + 7.));
-  float gapL = .045 + .05 * h2, hw = .76 + .14 * h3;
-  float u = (f - gapL) / hw;
-  if (u < -.01 || u > 1.01) return;
-  float base = -1.30 + far * .06;
-  float wh = far > .5 ? 1.10 + 1.65 * h1 : .62 + 1.02 * h1 * h1 + .20 * h3;
-  float rh = far > .5 ? .30 + .42 * h4 : .27 + .26 * h4;
-  float gable = step(.24, h5);
-  float wallY = base + wh;
-  float top = mix(wallY + .055 + .03 * h2, wallY + rh * (1. - abs(2. * u - 1.)), gable);
-  float aa = .004;
-  float inX = smoothstep(-aa, aa, u * w) * smoothstep(-aa, aa, (1. - u) * w);
-  float inY = smoothstep(-aa, aa, y - base) * smoothstep(-aa, aa, top - y);
-  float house = inX * inY;
-  float fine = noise(vec2(x * 34., y * 34.)) * .6 + noise(vec2(x * 91., y * 77.)) * .4;
-  float stain = noise(vec2(x * 7. + i * 3.1, y * 2.5));
-  vec3 snow = mix(vec3(.48, .62, .82), vec3(.82, .89, .98), .6 + .4 * noise(vec2(x * 16., y * 16.)));
+        h4 = hash(vec2(i, seed + 4.)), h5 = hash(vec2(i, seed + 5.)), h6 = hash(vec2(i, seed + 6.)),
+        h7 = hash(vec2(i, seed + 7.)), h8 = hash(vec2(i, seed + 8.));
+  float gapL = .035 + .06 * h2, hw = .80 + .15 * h3; float u = (f - gapL) / hw;
+  if (u < -.02 || u > 1.02) return;
+  float wallH = mix(wh.x, wh.y, h1 * h1 * .6 + .4 * h1);
+  float roofH = mix(rh.x, rh.y, h4);
+  float gable = step(.26, h5);
+  float wallY = base + wallH;
+  float top = mix(wallY + .030 + .030 * h2, wallY + roofH * (1. - abs(2. * u - 1.)), gable);
+  if (y < base - .01 || y > top + .01) return;
+  float e = .007;
+  float inX = smoothstep(-e, e, u * w) * smoothstep(-e, e, (1. - u) * w);
+  float inY = smoothstep(-e, e, y - base) * smoothstep(-e, e, top - y);
+  float body = inX * inY;
+  if (body < .002) return;
+  float xl = u * w * hw;                                                           // place across this house
+  float dy = y - base;
+  float fine = noise(vec2(x * 42., y * 42.)) * .55 + noise(vec2(x * 110., y * 95.)) * .45;
+  float stain = noise(vec2(x * 7. + i * 3.1, y * 2.3));
 
-  // facade
-  vec3 hc;
-  float brickHouse = (far < .5 && h6 > .88) ? 1. : 0.;
-  if (far > .5) {
-    hc = mix(vec3(.040, .058, .098), vec3(.078, .098, .138), h6) * (.85 + .3 * h1) * (.86 + .26 * fine);
-  } else if (brickHouse > .5) {
-    float rowb = floor((y - base) / .041), ryb = fract((y - base) / .041);
-    float bxv = x / .086 + .5 * mod(rowb, 2.); float rxb = fract(bxv);
-    float bh = hash(vec2(floor(bxv), rowb + seed));
-    float mortar = clamp(smoothstep(.09, .0, min(ryb, 1. - ryb)) + smoothstep(.07, .0, min(rxb, 1. - rxb)), 0., 1.);
-    hc = mix(vec3(.21, .105, .072) * (.62 + .58 * bh), vec3(.070, .058, .052), mortar * .75);
-    hc *= .86 + .26 * stain;
-  } else {
-    vec3 plaster;
-    if (h6 < .20) plaster = vec3(.155, .185, .235);
-    else if (h6 < .40) plaster = vec3(.115, .190, .205);
-    else if (h6 < .58) plaster = vec3(.225, .205, .185);
-    else if (h6 < .74) plaster = vec3(.190, .150, .125);
-    else plaster = vec3(.135, .155, .205);
-    hc = plaster * (.72 + .34 * fine + .18 * stain) * (.86 + .22 * fine);
+  // wall: plaster, stone or brick, with timber framing
+  vec3 wall = townWall(h6) * (.74 + .30 * fine + .22 * stain);
+  float timberHouse = step(.45, h7) * (1. - step(.5, detail - .5) * 0.);        // detail is 0 far, 1 near
+  if (detail > .5 && h6 < .09) {                                                // brick house
+    float rowb = floor(dy / (.040 * scale)), ryb = fract(dy / (.040 * scale));
+    float bx = xl / (.085 * scale) + .5 * mod(rowb, 2.); float rxb = fract(bx);
+    float bh = hash(vec2(floor(bx), rowb + seed));
+    float mortar = clamp(smoothstep(.10, .0, min(ryb, 1. - ryb)) + smoothstep(.08, .0, min(rxb, 1. - rxb)), 0., 1.);
+    wall = mix(vec3(.24, .115, .075) * (.60 + .60 * bh), vec3(.070, .058, .052), mortar * .7);
+    timberHouse = 0.;
   }
-  float onRoof = smoothstep(-.008, .012, y - wallY) * gable;
-
-  // timber frame on the plaster houses
-  if (far < .5 && brickHouse < .5) {
-    float beamH = smoothstep(.020, .007, abs(fract((y - base) / .42 + .5) - .5) * .42);
-    float beamB = smoothstep(.018, .006, abs(y - base - .022));
-    float beamT = smoothstep(.018, .006, abs(y - wallY + .018));
-    float post = smoothstep(.026, .009, abs(u - .055) * w * hw) + smoothstep(.026, .009, abs(u - .945) * w * hw);
-    if (h7 > .55) post += smoothstep(.018, .007, abs(u - .5) * w * hw);
+  if (detail > .5 && h7 > .42 && h6 >= .09) {
+    float beamH = smoothstep(.016, .006, abs(fract(dy / (.36 * scale) + .5) - .5) * .36 * scale);
+    float beamB = smoothstep(.018, .006, abs(dy - .025));
+    float beamT = smoothstep(.016, .006, abs(y - wallY + .018));
+    float post = smoothstep(.022, .008, abs(u - .055) * w * hw) + smoothstep(.022, .008, abs(u - .945) * w * hw);
+    if (h8 > .5) post += smoothstep(.018, .007, abs(u - .5) * w * hw);
     float beams = clamp(beamH + beamB + beamT + post, 0., 1.);
-    hc = mix(hc, vec3(.050, .031, .020) * (.8 + .4 * fine), beams * .92 * (1. - onRoof));
+    wall = mix(wall, vec3(.048, .030, .020) * (.8 + .4 * fine), beams * .90);
   }
 
-  // roof, tiles and snow
-  if (gable > .5) {
-    float tr = (y - wallY) / .060, tiles = fract(tr);
-    float th = hash(vec2(floor(x / .075 + .5 * floor(tr)), floor(tr)));
-    vec3 slate = mix(vec3(.052, .064, .094), vec3(.088, .104, .142), th) * (.74 + .22 * smoothstep(.0, .5, tiles));
-    slate *= .80 + .24 * step(.55, tiles);
-    float depth = top - y;
-    float drift = .5 + .5 * noise(vec2(x * 11., y * 17.));
-    float snowMask = smoothstep(.070 + .090 * drift, .010 + .020 * drift, depth) * (.84 + .16 * smoothstep(.3, .7, noise(vec2(x * 20., y * 20.))));
-    vec3 roofC = mix(slate, snow, snowMask);
-    hc = mix(hc, roofC, onRoof);
-    hc *= 1. - .35 * smoothstep(-.035, .0, y - wallY) * (1. - onRoof);
-  } else {
-    float corn = smoothstep(.050, .0, abs(y - wallY - .022));
-    hc = mix(hc, vec3(.10, .11, .14) * (.8 + .4 * fine), corn * .6);
-    hc = mix(hc, snow, smoothstep(wallY + .040, wallY + .024, y));
-  }
+  // roof with old tiles and a thick white cover of snow
+  float onRoof = smoothstep(-.008, .012, y - wallY) * gable;
+  float tr = (y - wallY) / (.050 * scale);
+  float th = hash(vec2(floor(x / (.068 * scale) + .5 * floor(tr)), floor(tr)));
+  vec3 slate = mix(vec3(.045, .058, .090), vec3(.085, .100, .140), th) * (.72 + .22 * smoothstep(0., .5, fract(tr)));
+  vec3 snow = mix(vec3(.46, .60, .82), vec3(.80, .88, .98), .55 + .45 * noise(vec2(x * 22., y * 22.)));
+  float depth = top - y;
+  float drift = .5 + .5 * noise(vec2(x * 11., y * 17.));
+  float snowMask = smoothstep(.065 * scale + .085 * drift, .010 + .015 * drift, depth) * (.86 + .14 * noise(vec2(x * 30., y * 30.)));
+  vec3 roofC = mix(slate, snow, snowMask);
+  // rim of snow catches the moon along the top
+  roofC += vec3(.20, .26, .34) * smoothstep(.055 * scale, .012, depth) * .5;
+  vec3 col = mix(wall, roofC, onRoof);
+  col *= 1. - .40 * smoothstep(-.045, .0, y - wallY) * (1. - onRoof);            // eave shadow
+  if (gable < .5) col = mix(col, snow, smoothstep(wallY + .034, wallY + .020, y) * .9);
 
-  vec3 he = vec3(0.);
+  vec3 em = vec3(.0);
   float chimA = 0.;
 
-  if (far > .5) {
-    // tiny distant windows
-    for (int j = 0; j < 2; j++) for (int k = 0; k < 3; k++) {
-      float ux = .30 + .40 * float(j), yc = base + .34 * (float(k) + .55);
-      float dx = (u - ux) * w * hw, dy = y - yc;
-      if (abs(dx) > .036 || abs(dy) > .052 || yc + .05 > wallY - .03) continue;
-      float open = step(abs(dx), .030) * step(abs(dy), .046);
-      float seedw = i * 3.1 + float(j) * 4.3 + float(k) * 6.7 + seed;
-      float w1 = hash(vec2(seedw, 2.3)), w2 = hash(vec2(seedw, 8.8));
-      float onN = step(uTownDark, w1 * .92 + .04);
-      float lit = mix(onN, smoothstep(w2, w2 + .05, uRelight), step(.001, uRelight));
-      vec3 wc = vec3(1., .62, .28);
-      hc = mix(hc, mix(vec3(.020, .030, .060), wc * .55, lit), open);
-      he += wc * 1.15 * lit * open;
-    }
-  } else {
-    // windows on every floor: stone surround, mullions, shutters, curtains and warm rooms
-    int cols = h5 > .62 ? 3 : 2;
-    float ww = .060 + .012 * h7, whh = .090 + .010 * h2;
-    vec3 shutterCol = h3 > .5 ? vec3(.045, .085, .085) : vec3(.075, .050, .080);
+  // windows: stone surround, shutters, mullions and warm rooms
+  if (detail > .35) {
+    int cols = (h5 > .60 || w > .80) ? 3 : 2;
+    float ww = .046 * scale, whh = .066 * scale, spY = .33 * scale;
+    vec3 shutterCol = h3 > .5 ? vec3(.040, .075, .075) : vec3(.065, .045, .070);
     for (int j = 0; j < 3; j++) {
       if (j >= cols) break;
       float ux = .22 + .56 * (float(j) + .5) / float(cols);
-      float dx = (u - ux) * w * hw;
+      float dxw = (u - ux) * w * hw;
       for (int k = 0; k < 3; k++) {
-        float yc = base + .42 * (float(k) + .52);
-        if (yc + whh > wallY - .045) break;
-        if (k == 0 && abs(ux - .5) < .19) continue;
-        float dy = y - yc;
-        float adx = abs(dx), ady = abs(dy);
-        if (adx > ww + .085 || ady > whh + .060) continue;
-        float sh = step(ww, adx) * step(adx, ww + .040) * step(ady, whh + .004) * step(.42, h4);
-        float slat = .68 + .32 * step(.5, fract(dy * 95.));
+        float yc = base + (.37 + .34 * float(k)) * scale;
+        if (yc + whh > wallY - .035 || yc - whh < base + .02) break;
+        if (k == 0 && abs(ux - .5) < .20) continue;
+        float ddy = y - yc, adx = abs(dxw), ady = abs(ddy);
+        if (adx > ww + .075 || ady > whh + .040) continue;
+        float sh = step(ww - .004, adx) * step(adx, ww + .030) * step(ady, whh + .006) * step(.42, h4);
+        float slat = .68 + .32 * step(.5, fract(ddy / (.024 * scale)));
         float open = step(adx, ww) * step(ady, whh);
-        float inner = step(adx, ww - .013) * step(ady, whh - .013);
-        float surround = step(adx, ww + .022) * step(ady, whh + .026) * (1. - open);
-        float sill = step(adx, ww + .030) * step(-whh - .022, dy) * step(dy, -whh - .006);
-        float mull = clamp((step(adx, .0065) + step(ady, .0065)) * inner, 0., 1.);
+        float inner = step(adx, ww - .010) * step(ady, whh - .010);
+        float surround = step(adx, ww + .016) * step(ady, whh + .020) * (1. - open);
+        float sill = step(adx, ww + .026) * step(-whh - .018, ddy) * step(ddy, -whh - .004);
+        float mull = clamp((step(adx, .0045) + step(ady, .0045)) * inner, 0., 1.);
         float seedw = i * 7.31 + float(j) * 3.17 + float(k) * 5.53 + seed;
         float w1 = hash(vec2(seedw, 1.7)), w2 = hash(vec2(seedw, 9.3));
-        float onN = step(uTownDark, w1 * .93 + .03);
-        float lit = mix(onN, smoothstep(w2, w2 + .045, uRelight), step(.001, uRelight));
-        vec2 sub = floor(vec2(dx / (ww * .5), dy / (whh * .5)));
+        float litN = step(.60, w2) * (1. - uTownDark);
+        float litR = smoothstep(w1, w1 + .05, uRelight) * step(.001, uRelight) * step(.18, w2);
+        float lit = clamp(max(litN, litR), 0., 1.);
+        vec2 sub = floor(vec2(dxw / (ww * .5), ddy / (whh * .5)));
         float ph = hash(vec2(seedw + sub.x * 3.7 + sub.y * 8.1, 4.2));
-        float curtain = .70 + .20 * smoothstep(-whh, whh, dy) + .18 * ph;
-        vec3 wc = mix(vec3(1., .50, .17), vec3(1., .80, .46), w1);
-        float br = 1.12 + 1.62 * uRelight + .10 * sin(uTime * 1.9 + w1 * 30.) * (1. - step(.01, uRelight));
-        vec3 wcL = wc * br * curtain;
-        vec3 glass = vec3(.012, .020, .042) + COLD * .05 * smoothstep(-whh, whh, dy) + vec3(.025, .045, .080) * step(.55, fract((dx + dy) * 9.));
-        vec3 cover = mix(hc, shutterCol * slat, sh * .95);
-        cover = mix(cover, vec3(.24, .26, .30) * (.8 + .3 * fine), clamp(surround + sill, 0., 1.));
-        cover = mix(cover, vec3(.62, .70, .82), sill * (.6 + .4 * noise(vec2(x * 30., y * 30.))));
-        cover = mix(cover, mix(glass, wc * .30, lit * .85), inner);
-        cover = mix(cover, vec3(.050, .040, .038), mull * inner * .92);
-        float cm = clamp(open + sh + surround + sill, 0., 1.) * (1. - onRoof);
-        hc = mix(hc, cover, cm);
-        he += wcL * inner * (1. - mull) * (1. - onRoof);
+        float curtain = .70 + .20 * smoothstep(-whh, whh, ddy) + .16 * ph;
+        vec3 wc = mix(vec3(1., .48, .16), vec3(1., .78, .42), w1);
+        vec3 wcL = wc * (1.45 + .55 * w2) * curtain * lit;
+        vec3 glass = vec3(.012, .022, .045) + COLD * .05 * smoothstep(-whh, whh, ddy) + vec3(.020, .038, .065) * step(.55, fract((dxw + ddy) * 9. / scale));
+        vec3 cover = mix(col, shutterCol * slat, sh * .95);
+        cover = mix(cover, vec3(.25, .27, .31) * (.8 + .3 * fine), clamp(surround + sill, 0., 1.));
+        cover = mix(cover, mix(glass, wc * .26, lit * .85), inner);
+        cover = mix(cover, vec3(.045, .036, .034), mull * inner * .92);
+        cover = mix(cover, vec3(.60, .68, .82), sill * (.5 + .5 * noise(vec2(x * 30., y * 30.))) * .7);   // snow on the sill
+        float wm = clamp(open + sh + surround + sill, 0., 1.) * (1. - onRoof);
+        col = mix(col, cover, wm);
+        em += wcL * inner * (1. - mull) * (1. - onRoof);
+        em += wc * .10 * lit * wm * smoothstep(ww + .09, ww, adx) * smoothstep(whh + .07, whh, ady);       // soft spill on the wall
       }
     }
-    // arched front door with a stone surround and brass knob
-    {
-      float dxd = (u - .5) * w * hw, dyd = y - base;
-      float rect = max(abs(dxd) - .056, max(-dyd, dyd - .200));
-      float circ = length(vec2(dxd, dyd - .200)) - .056;
-      float door = smoothstep(.003, -.003, min(rect, circ));
-      float fram = smoothstep(.003, -.003, min(max(abs(dxd) - .076, max(-dyd, dyd - .200)), length(vec2(dxd, dyd - .200)) - .076)) * (1. - door);
-      float planks = .72 + .28 * step(.5, fract(dxd * 55.));
-      vec3 wood = mix(vec3(.10, .050, .026), vec3(.18, .095, .050), planks * (.7 + .3 * fine));
-      float knob = smoothstep(.017, .008, length(vec2(dxd - .032, dyd - .115)));
-      wood = mix(wood, vec3(.62, .42, .14), knob);
-      hc = mix(hc, vec3(.21, .22, .26) * (.8 + .3 * fine), fram * .9);
-      hc = mix(hc, wood, door);
-      he *= 1. - door;
-    }
+  }
+  if (detail > .35) {                                                             // an arched door with a stone step
+    float dxd = (u - .5) * w * hw, dyd = dy;
+    float rect = max(abs(dxd) - .040 * scale, max(-dyd, dyd - .150 * scale));
+    float circ = length(vec2(dxd, dyd - .150 * scale)) - .040 * scale;
+    float door = smoothstep(.003, -.003, min(rect, circ)) * (1. - onRoof);
+    float planks = .72 + .28 * step(.5, fract(dxd * 62. / scale));
+    vec3 wood = mix(vec3(.09, .045, .024), vec3(.17, .090, .048), planks * (.7 + .3 * fine));
+    float lampDoor = smoothstep(.020 * scale, .008 * scale, length(vec2(dxd, dyd - .17 * scale)));
+    wood = mix(wood, vec3(1., .66, .30) * 1.7, lampDoor * .9);
+    col = mix(col, wood, door);
+    em += vec3(1., .6, .24) * 1.5 * lampDoor * door;
+    em *= 1. - .85 * door;
   }
 
-  // chimney stack with a snow cap and a little pot (near row)
-  if (far < .5) {
-    float cu = .25 + .50 * h3, cdx = (u - cu) * w * hw;
-    float cw = .050 + .020 * h7;
-    float chTop = wallY + rh * (1. - abs(2. * cu - 1.)) + .20 + .16 * h4;
-    if (h2 > .22 && abs(cdx) < cw + .004 && y > wallY - .10 && y < chTop + .075) {
+  // chimney stack with a snow cap
+  if (detail > .2) {
+    float cu = .24 + .50 * h3, cdx = (u - cu) * w * hw, cw = .042 * scale + .012 * scale * h7;
+    float chTop = wallY + (gable > .5 ? roofH * (1. - abs(2. * cu - 1.)) : .03) + .15 * scale + .12 * scale * h4;
+    if (h2 > .28 && abs(cdx) < cw + .004 && y > wallY - .10 && y < chTop + .060 * scale) {
       float ca = smoothstep(cw + .003, cw - .003, abs(cdx)) * smoothstep(chTop + .003, chTop - .003, y);
-      float pot = smoothstep(.020, .014, abs(cdx)) * smoothstep(chTop + .065, chTop + .060, y) * smoothstep(chTop - .02, chTop - .012, y);
-      vec3 cc = brickHouse > .5 ? vec3(.20, .105, .075) * (.62 + .5 * hash(vec2(floor(x / .08), floor(y / .04)))) : mix(vec3(.14, .080, .065), vec3(.22, .14, .105), fine) * (.75 + .35 * h1);
-      cc = mix(cc, vec3(.19, .20, .23), smoothstep(chTop - .050, chTop - .035, y) * .8);
-      cc = mix(cc, snow, smoothstep(chTop - .024, chTop - .008, y) * (.7 + .3 * noise(vec2(x * 32., y * 32.))));
+      float pot = smoothstep(.016 * scale, .010 * scale, abs(cdx)) * smoothstep(chTop + .050 * scale, chTop + .044 * scale, y) * smoothstep(chTop - .02, chTop - .012, y);
+      vec3 cc = mix(vec3(.15, .085, .065), vec3(.23, .14, .10), fine) * (.75 + .35 * h1);
+      cc = mix(cc, vec3(.19, .20, .23), smoothstep(chTop - .05 * scale, chTop - .032 * scale, y) * .8);
+      cc = mix(cc, snow, smoothstep(chTop - .030 * scale, chTop - .008 * scale, y) * (.75 + .25 * noise(vec2(x * 32., y * 32.))));
       cc = mix(cc, vec3(.035, .032, .038), pot);
-      hc = mix(hc, cc, ca);
+      col = mix(col, cc, ca);
       chimA = ca;
     }
   }
 
-  col = hc; em = he; a = max(house, chimA);
+  // distance haze and night shade
+  vec3 hazeCol = mix(vec3(.085, .125, .215), vec3(.12, .16, .24), stain);
+  hazeCol = mix(hazeCol, vec3(.36, .22, .16), uDawn * .75);
+  col = mix(col, hazeCol, haze);
+  rc = col; re = em; a = max(body, chimA);
 }
 
 Mat townMat(vec3 p, vec3 n) {
-  Mat m = Mat(vec3(.05), .80, 0., 0., vec3(0), n);
-  float x = p.x, y = p.y;
-  // night sky, stars, and the dawn behind the roofs
-  vec3 skyc = mix(vec3(.050, .088, .170), vec3(.007, .016, .050), smoothstep(-1.1, 4.2, y));
-  vec2 sc = floor(vec2(x, y) * 30.);
-  float star = step(.994, hash(sc + 7.)) * smoothstep(.25, .85, fract(x * 30.)) * smoothstep(.25, .85, fract(y * 30.));
-  skyc += vec3(.70, .82, 1.) * star * .55 * (1. - uDawn);
-  vec3 dawnc = mix(vec3(.34, .17, .16), vec3(.98, .52, .27), smoothstep(2.8, -1.2, y));
-  skyc = mix(skyc, dawnc * 1.12, uDawn);
-  vec3 col = skyc, em = vec3(0.);
+  Mat m = Mat(vec3(.05), .88, 0., 0., vec3(0), n);
+  vec2 p2 = p.xy;
+  float x = p2.x, y = p2.y;
 
-  // far skyline
-  vec3 fc, fe; float fa;
-  townRow(x, y, .56, .37, 1., fc, fe, fa);
-  col = mix(col, fc, fa); em += fe;
+  // ---- night sky, stars, moon and slow clouds ----
+  vec3 nite = mix(vec3(.050, .085, .165), vec3(.012, .026, .075), smoothstep(-.8, 3.2, y));
+  nite += vec3(.030, .045, .070) * smoothstep(-1.5, 1.4, y) * .4;
+  vec2 sc = floor(vec2(x, y) * 34.);
+  float st = hash(sc + 11.);
+  float star = step(.982, st) * smoothstep(.15, .75, fract(x * 34.)) * smoothstep(.15, .75, fract(y * 34.));
+  nite += vec3(.72, .84, 1.) * star * (.35 + .65 * hash(sc + 3.)) * smoothstep(.6, 2.6, y);
+  // moon: pale disc with a soft halo, high on the left
+  vec2 mo = p2 - vec2(-3.35, 4.15);
+  float mr = length(mo);
+  float disc = smoothstep(.40, .365, mr);
+  float crat = .88 + .12 * noise(mo * 24. + 4.) - .10 * noise(mo * 9. + 1.);
+  vec3 moonC = vec3(.92, .93, .88) * 3.2 * crat;
+  nite += vec3(.30, .42, .62) * (disc * 1.2 + exp(-mr * 1.5) * .28);
+  nite = mix(nite, moonC, disc);
+  // thin drifting cloud bands lit by the moon
+  float cl = noise(vec2(x * .55 + uTime * .012, y * 1.5)) * .62 + noise(vec2(x * 1.4 + 7., y * 3.2 + uTime * .02)) * .38;
+  float clouds = smoothstep(.48, .78, cl) * smoothstep(-1.0, 1.8, y);
+  vec3 cloudC = mix(vec3(.045, .062, .105), vec3(.36, .44, .60), smoothstep(.3, 1.6, y) + .3 * exp(-mr * .6));
+  nite = mix(nite, cloudC, clouds * .58);
+  // first gold of morning along the horizon, and a warmer, brighter sky
+  vec3 dawnSky = mix(vec3(.92, .56, .32), vec3(.16, .27, .50), smoothstep(-.3, 3.6, y));
+  dawnSky += vec3(1.1, .62, .30) * exp(-max(y - 1.0, 0.) * .8) * .40;
+  dawnSky += vec3(1.3, .78, .42) * exp(-length(vec2(x + 1.6, (y - .2) * 2.2)) * .55) * .65;
+  vec3 skyC = mix(nite, dawnSky, uDawn);
 
-  // a church spire and its glowing clock face rising behind the far roofs
+  vec3 col = skyC, em = skyC * .96 + vec3(.72, .84, 1.) * star * .25 * (1. - uDawn);
+
+  // ---- far hills, two ridges ----
+  float hill1 = .52 + .32 * noise(vec2(x * .22 + 4., 1.)) + .10 * sin(x * .8);
+  float a1 = smoothstep(.01, -.01, y - hill1);
+  vec3 hc1 = mix(vec3(.070, .105, .190), vec3(.80, .48, .28), uDawn * .8) * (.86 + .20 * noise(vec2(x * 3., y * 3.)));
+  col = mix(col, hc1, a1); em = mix(em, hc1 * .75, a1);
+  float hill2 = .20 + .24 * noise(vec2(x * .34 + 9., 2.)) + .07 * sin(x * 1.3 + 1.);
+  float a2 = smoothstep(.01, -.01, y - hill2);
+  vec3 hc2 = mix(vec3(.050, .078, .140), vec3(.62, .34, .20), uDawn * .7) * (.85 + .25 * noise(vec2(x * 5., y * 5.)));
+  col = mix(col, hc2, a2); em = mix(em, hc2 * .75, a2);
+
+  // ---- far roofs on the horizon, tiny lights ----
+  vec3 rc, re; float ra;
+  rowPaint(p2, .40, .37, -.72, vec2(.34, .55), vec2(.14, .22), .46, 0., .62, rc, re, ra);
+  col = mix(col, rc, ra); em = mix(em, re * .9 + rc * .55, ra);
+  rowPaint(p2, .48, .61, -1.15, vec2(.46, .70), vec2(.17, .26), .32, 0., .68, rc, re, ra);
+  col = mix(col, rc, ra); em = mix(em, re * 1.1 + rc * .55, ra);
+
+  // ---- the church tower and its needle spire, left of the clock ----
   {
-    float cx = x + 2.55;
-    vec3 tc = vec3(.052, .068, .105) * (.85 + .3 * noise(vec2(x * 22., y * 22.)));
-    float tower = smoothstep(.30, .284, abs(cx)) * smoothstep(.55, .75, y) * smoothstep(2.02, 1.98, y);
-    float sp = max(0., 1. - (y - 2.0) / .95);
-    float spire = smoothstep(.30 * sp + .004, .30 * sp - .004, abs(cx)) * step(2.0, y) * step(y, 2.95);
+    float cx = x + 2.30, cy = y;
+    vec3 tc = vec3(.070, .088, .135) * (.82 + .32 * noise(vec2(x * 26., y * 26.)));
+    float tower = smoothstep(.285, .272, abs(cx)) * smoothstep(-2.25, -2.21, cy) * smoothstep(.36, .32, cy);
+    // string courses
+    tower *= 1. - .35 * smoothstep(.020, .004, abs(fract((cy + 2.25) / .42) - .5) * .42);
+    float spH = .36 - cy;                                                         // spire from y=.36 up to 1.38
+    float spw = .285 * clamp(spH / 1.02, 0., 1.);
+    float spire = smoothstep(spw + .004, spw - .004, abs(cx)) * step(.36, cy) * step(cy, 1.40);
     float spA = clamp(tower + spire, 0., 1.);
-    float snowS = (smoothstep(2.12, 2.02, y) + smoothstep(2.95, 2.82, y) * .6) * spire;
-    tc = mix(tc, vec3(.72, .82, .95), clamp(snowS * .55, 0., 1.));
+    tc = mix(tc, vec3(.060, .075, .115) * (.8 + .35 * noise(vec2(x * 30., y * 30.))), spire);
+    // snow on the ledges and along the spire's windward edge
+    float snowL = smoothstep(.050, .012, abs(cy - .36)) * smoothstep(.30, .27, abs(cx)) + smoothstep(.050, .012, abs(cy + .52)) * smoothstep(.30, .27, abs(cx));
+    snowL = max(snowL, smoothstep(1.38, 1.20, cy) * spire * smoothstep(.10, .0, abs(cx)));
+    snowL = max(snowL, smoothstep(.040, .008, abs(cx + spw * .8)) * spire * .5);
+    tc = mix(tc, vec3(.64, .75, .92), clamp(snowL, 0., 1.) * .72);
     col = mix(col, tc, spA);
-    em *= 1. - spA;
-    vec2 cq = vec2(cx, y - 1.58);
-    float rr = length(cq);
-    float face = smoothstep(.130, .118, rr);
-    float ringB = smoothstep(.018, .006, abs(rr - .132));
-    float hand1 = smoothstep(.012, .004, abs(cq.x)) * step(abs(cq.y), .080) * step(0., cq.y);
-    float hand2 = smoothstep(.010, .004, abs(cq.y - .012)) * step(abs(cq.x), .058) * step(cq.x, 0.);
-    float marks = 0.;
-    for (int q = 0; q < 4; q++) { float qa = float(q) * 1.5708; marks += smoothstep(.020, .008, length(cq - vec2(sin(qa), cos(qa)) * .098)); }
-    vec3 fcol = vec3(.78, .70, .52) * (.62 + .38 * smoothstep(.12, .0, rr));
-    fcol = mix(fcol, vec3(.05, .05, .06), clamp(hand1 + hand2 + marks, 0., 1.) * .9);
-    float on = 1. - uTownDark * .85;
-    col = mix(col, fcol, face * tower);
-    em += (vec3(1., .72, .38) * face * .55 + vec3(1., .6, .25) * ringB * .35) * tower * on;
+    em = mix(em, tc * .55, spA);
+    // belfry louvres and the glowing tower clock
+    float lv = smoothstep(.060, .050, abs(cx)) * smoothstep(.050, .0, abs(cy - .04)) * (1. - step(.5, fract(cy * 30.)));
+    col = mix(col, vec3(.020, .025, .040), lv * tower * .9); em *= 1. - lv * tower * .8;
+    vec2 cq = vec2(cx, cy + .17);
+    float cr = length(cq), face = smoothstep(.150, .136, cr), ringB = smoothstep(.022, .008, abs(cr - .155));
+    float hand1 = smoothstep(.014, .005, abs(cq.x - .02)) * step(abs(cq.y), .085) * step(0., cq.y);
+    float hand2 = smoothstep(.012, .005, abs(cq.y + .02)) * step(abs(cq.x), .062) * step(cq.x, 0.);
+    vec3 fcol = vec3(.82, .72, .52) * (.60 + .40 * smoothstep(.15, 0., cr));
+    fcol = mix(fcol, vec3(.05, .05, .06), clamp(hand1 + hand2, 0., 1.) * .9);
+    float onC = 1. - uTownDark * .8;
+    col = mix(col, fcol, face * tower); em = mix(em, fcol * .45, face * tower);
+    float glowC = (ringB * .9 + face * .45) * onC;
+    em += vec3(1., .70, .36) * glowC * tower * 1.1;
+    // a gold weathercock on the tip
+    if (cy > 1.36 && cy < 1.56 && abs(cx) < .06) { col = mix(col, vec3(.55, .38, .13), smoothstep(.06, .03, abs(cx))); em += vec3(.5, .33, .10) * .2; }
   }
 
-  // near row of houses, in front
-  vec3 nc, ne; float na;
-  townRow(x, y, .80, .71, 0., nc, ne, na);
-  col = mix(col, nc, na); em = mix(em, ne, na);
+  // ---- main skyline: dark crooked houses with snow on their backs ----
+  rowPaint(p2, .66, .71, -2.32, vec2(1.02, 1.42), vec2(.26, .40), .14, 1., .96, rc, re, ra);
+  col = mix(col, rc, ra); em = mix(em, re * 1.2 + rc * .50, ra);
+  // ---- second row just below, wide roofs seen from the tower ----
+  rowPaint(p2, .88, .23, -4.10, vec2(1.55, 2.05), vec2(.36, .52), .10, 1., .98, rc, re, ra);
+  col = mix(col, rc, ra); em = mix(em, re * 1.15 + rc * .42, ra);
+  // ---- lowest foreground roofs for the corners of the frame ----
+  rowPaint(p2, 1.12, .83, -6.45, vec2(1.85, 2.35), vec2(.40, .58), .06, 1., 1.02, rc, re, ra);
+  col = mix(col, rc, ra); em = mix(em, re * 1.1 + rc * .38, ra);
 
-  // quay lanterns along the street
-  {
-    float lw = .84, lx = x / lw + .23, li = floor(lx), lf = fract(lx);
-    float cx = (lf - .5) * lw, py = y + .45;
-    float pole = smoothstep(.016, .009, abs(cx)) * smoothstep(-1.42, -1.34, y) * smoothstep(-.46, -.54, y);
-    float baseF = smoothstep(.070, .052, abs(cx)) * smoothstep(-.60, -.56, y);
-    float lampOn = (.58 + .42 * (1. - uTownDark * .55)) * (1. - .45 * uDawn);
-    vec3 metal = vec3(.030, .032, .040);
-    col = mix(col, metal, clamp(pole + baseF, 0., 1.) * .95);
-    // lantern body: a little glass box with a peaked cap and snow
-    float gl = smoothstep(.052, .038, abs(cx)) * smoothstep(.072, .054, abs(py)) ;
-    float cap = smoothstep(.082, .052, abs(cx)) * smoothstep(.085, .110, py) * smoothstep(.165, .135, py);
-    float capSnow = smoothstep(.088, .060, abs(cx)) * smoothstep(.118, .102, py) * smoothstep(.160, .140, py);
-    col = mix(col, metal, clamp(cap, 0., 1.) * .95);
-    col = mix(col, vec3(.80, .88, .98), capSnow * .8);
-    col = mix(col, vec3(1., .74, .38), gl * .85);
-    em += vec3(1., .64, .28) * (gl * 1.35 + .30 * exp(-dot(vec2(cx * 1.8, py), vec2(cx * 1.8, py)) * 140.)) * lampOn;
+  // ---- chimney smoke, curling up and drifting right ----
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i), bx = -3.4 + fi * 1.95 + .5 * sin(fi * 3.1);
+    vec2 q = p2 - vec2(bx, -1.55 - .2 * fi);
+    q.x -= .28 * smoothstep(0., 1.8, q.y) + .10 * sin(q.y * 2.6 + fi + uTime * .18);   // drifting with the wind
+    float plume = 0.;
+    for (int j = 0; j < 5; j++) {
+      vec2 c = vec2(.14 * sin(q.y * 2.6 + float(j) * 1.7 + uTime * .22), .42 * float(j) + .07);
+      plume += exp(-dot(q - c, q - c) / (.075 + .035 * float(j)));
+    }
+    float sm = clamp(plume * .16, 0., .6) * smoothstep(-1.45, -.95, y) * smoothstep(1.4, .3, y);
+    vec3 smc = mix(vec3(.24, .29, .42), vec3(1., .66, .40), uDawn * .8);
+    col = mix(col, smc, sm); em = mix(em, smc * (.55 + .5 * uDawn), sm);
   }
 
-  m.color = col; m.emit = em; m.rough = .78;
+  // ---- thin ground mist that swallows the lowest roofs ----
+  float mist = smoothstep(-2.4, -5.6, y) * (.5 + .5 * noise(vec2(x * .5, y * .8 + 3.)));
+  vec3 mistC = mix(vec3(.055, .085, .150), vec3(.66, .44, .32), uDawn * .75);
+  col = mix(col, mistC, mist * .62); em = mix(em, mistC * .8, mist * .62);
+
+  // window light should dim/relight with the story; the whole town warms at dawn
+  em *= .82 + .40 * uDawn;
+  col *= .85 + .30 * uDawn;
+  m.color = col * .22; m.emit = em * .92; m.rough = .95;
   return m;
 }
 
+// ---------- every surface: colour, roughness, wet sheen, thin light, glow ----------
 Mat material(vec3 p, vec3 n, float id) {
-  Mat m = Mat(vec3(.2), .6, .02, 0., vec3(0), n); float k = noise(p * 4.), f = noise(p * 30.);
-  if (id == STAGE) {
-    vec2 q = p.xz; float r = length(q);
-    float plank = smoothstep(.42, .49, abs(fract(q.x * 4.2 + .13 * sin(q.y * 7.)) - .5));
-    m.color = mix(vec3(.115, .070, .040), vec3(.060, .036, .022), plank) * (.75 + .35 * noise(q * 8.));
-    m.color *= .7 + .3 * smoothstep(1.55, .5, r);
-    float ring = smoothstep(.035, .012, abs(r - 1.40)) + .55 * smoothstep(.022, .006, abs(r - 1.475));
-    m.color = mix(m.color, vec3(.42, .28, .10), ring);
-    m.rough = mix(.55, .28, ring); m.wet = .03;
-    float fr = smoothstep(.55, .9, noise(q * 3. + 4.) + .35 * uFrost + .35 * smoothstep(.9, 1.5, r)) * uFrost;
-    m.color = mix(m.color, vec3(.48, .66, .82), fr * .45);
-  } else if (id == TOWN) { return townMat(p, n); }
-  else if (id == CLOCK) {
+  Mat m = Mat(vec3(.2), .6, .02, 0., vec3(0), n);
+  float k = noise(p * 4.), f = noise(p * 30.);
+  if (id == TOWN) return townMat(p, n);
+  else if (id == STAGE) {
+    vec2 q = p.xz;
+    float row = floor(q.y / .35);
+    float fx = q.x / .45 + .5 * mod(row, 2.) + .05 * sin(row * 3.7 + q.y * 1.3);
+    float cx = floor(fx), ux = fract(fx) - .5, uy = fract(q.y / .35) - .5;
+    float edge = max(abs(ux) - .455, abs(uy) - .46);
+    float joint = smoothstep(-.045, -.012, edge);
+    float tone = hash(vec2(cx, row + 3.)), tone2 = hash(vec2(cx * 1.7, row + 11.));
+    float grain = noise(q * vec2(5., 22.)) * .5 + noise(q * 60.) * .5;
+    float crack = smoothstep(.47, .5, noise(q * vec2(2.1, 4.5) + tone * 9.)) * smoothstep(.5, .44, noise(q * 5.5 + 3.)) * (1. - joint);
+    vec3 stone = mix(vec3(.135, .150, .180), vec3(.285, .275, .250), tone) * (.78 + .30 * grain) * (.86 + .24 * tone2);
+    float worn = smoothstep(.95, .0, length(q - vec2(.25, .55))) * smoothstep(.30, .95, noise(q * 1.6 + 2.));
+    stone = mix(stone, stone * 1.16 + .02, worn * .5);
+    vec3 col = mix(stone, vec3(.030, .034, .045), joint * .92);
+    col = mix(col, col * .42, crack * .8);
+    // frost creeping out of the joints, snow banked to the back and round the posts
+    float r = length(q - vec2(0., -.85));
+    float fr = smoothstep(.46, .84, noise(q * 2.4 + 4.) + .30 * uFrost + .25 * joint + .28 * smoothstep(1.25, 2.2, r));
+    fr *= clamp(.28 + .62 * uFrost + .55 * smoothstep(-1.5, -3.0, q.y), 0., 1.);
+    vec3 frostC = mix(vec3(.56, .68, .86), vec3(.88, .93, 1.), noise(q * 18.));
+    col = mix(col, frostC, fr * .85);
+    // wet, iced-over pools that catch the lantern and the key
+    float pool = smoothstep(.55, .78, noise(q * 1.9 + 13.)) * smoothstep(-.2, .7, n.y) * (1. - fr);
+    col = mix(col, vec3(.018, .024, .036), pool * .86);
+    m.color = col; m.rough = mix(mix(.42, .82, joint), .05, pool); m.wet = mix(.05, .36, pool) + fr * .04; m.thin = .04;
+    m.n = bump(n, p, .06, .18 + .22 * (1. - pool));
+    m.emit = frostC * fr * .05 + COLD * pool * .025;
+  } else if (id == CLOCK) {
     vec3 q = p - CLKP; float r = length(q.xy), a = atan(q.x, q.y);
-    vec3 dial = mix(vec3(.74, .70, .57), vec3(.86, .82, .68), noise(q.xy * 5.));
+    vec3 dial = mix(vec3(.80, .77, .66), vec3(.62, .59, .50), smoothstep(.30, 1.22, r));
+    dial *= .92 + .12 * noise(q.xy * 9.) + .05 * noise(q.xy * 34.);
     float hstep = 6.28318 / 12., mstep = 6.28318 / 60.;
     float ha = abs(fract(a / hstep + .5) - .5) * hstep * r, ma = abs(fract(a / mstep + .5) - .5) * mstep * r;
-    float hmark = smoothstep(.036, .024, ha) * smoothstep(.96, 1.00, r) * smoothstep(1.16, 1.12, r);
-    float mmark = smoothstep(.018, .010, ma) * smoothstep(1.09, 1.12, r) * smoothstep(1.20, 1.17, r);
-    float rings = smoothstep(.018, .008, abs(r - .94)) + smoothstep(.014, .006, abs(r - .50)) + smoothstep(.020, .009, abs(r - 1.225));
-    float mark = clamp(hmark + .65 * mmark + .8 * rings, 0., 1.);
-    vec3 dark = vec3(.055, .060, .075);
-    dial = mix(dial, dark, mark * .88);
+    float hmark = smoothstep(.040, .026, ha) * smoothstep(.94, .99, r) * smoothstep(1.17, 1.13, r);
+    float mmark = smoothstep(.019, .010, ma) * smoothstep(1.08, 1.11, r) * smoothstep(1.21, 1.18, r);
+    float qm = smoothstep(.014, .006, ma) * smoothstep(.94, .97, r) * smoothstep(1.02, .99, r);
+    float rings = smoothstep(.020, .007, abs(r - .93)) + smoothstep(.013, .005, abs(r - .62)) + smoothstep(.014, .005, abs(r - .30))
+                + smoothstep(.022, .010, abs(r - 1.235));
+    float mark = clamp(hmark + .62 * mmark + .38 * qm + .8 * rings, 0., 1.);
+    vec3 ink = vec3(.050, .055, .070);
+    dial = mix(dial, ink, mark * .90);
+    // little engraved flowers between the hour ticks
+    float pet = 0.;
+    for (int i = 0; i < 1; i++) { float aa = fract(a / hstep + .5) - .5; float rr2 = length(vec2(aa * hstep * r, r - 1.045)); pet = smoothstep(.034, .020, rr2); }
+    dial = mix(dial, vec3(.30, .25, .16), pet * .35 * (1. - mark));
     float stud = 0.;
-    for (int i = 0; i < 4; i++) { float sa = float(i) * 1.5708; stud += smoothstep(.070, .050, length(q.xy - vec2(sin(sa), cos(sa)) * .70)); }
-    dial = mix(dial, vec3(.52, .34, .10), clamp(stud, 0., 1.));
-    m.color = dial; m.rough = .42; m.thin = .15;
-    float ripple = .5 + .5 * sin((r - uTime * 1.4) * 26.);
-    m.emit = dial * (.10 + .08 * uClockGlow) * (1. - mark * .7);
-    m.emit += WARM * (uChime * (.30 + .45 * ripple) + .12 * uClockGlow) * smoothstep(.55, 1.15, r);
-    float fr = smoothstep(.45, .85, noise(q.xy * 6. + 11.)) * uFrost * smoothstep(2.7, 3.4, p.y) * smoothstep(.72, 1.1, r);
-    m.color = mix(m.color, vec3(.62, .80, .95), fr * .6); m.emit += COLD * fr * .35;
+    for (int i = 0; i < 4; i++) { float sa = float(i) * 1.5708 + .7854; stud += smoothstep(.072, .052, length(q.xy - vec2(sin(sa), cos(sa)) * .76)); }
+    dial = mix(dial, vec3(.56, .37, .11), clamp(stud, 0., 1.) * (1. - .5 * mark));
+    // hairline cracks and frost creeping in from the rim
+    float crk = smoothstep(.492, .5, noise(q.xy * 3.1 + 7.)) * smoothstep(.5, .485, noise(q.xy * 8.3 + 1.)) * smoothstep(.35, .8, r);
+    dial = mix(dial, dial * .55, crk * .8);
+    float fr = smoothstep(.42, .84, noise(q.xy * 4.5 + 3.) + .20 * noise(q.xy * 17.)) * smoothstep(.45, 1.20, r) * uFrost;
+    fr = max(fr, smoothstep(.55, .9, noise(q.xy * 2.3 + 9.)) * smoothstep(.10, .9, r) * uFrost * .55);
+    vec3 frostC = mix(vec3(.66, .82, .96), vec3(.92, .96, 1.), noise(q.xy * 22.));
+    float msnow = smoothstep(.55, .95, fract(a / hstep + .5) + .25 * sin(r * 9.)) * smoothstep(.03, .0, abs(r - 1.16)) + 0.;
+    m.color = mix(dial, frostC, fr * .78);
+    m.rough = mix(.44, .16, clamp(fr * .8 + stud * .5, 0., 1.)); m.wet = .04 + .08 * fr; m.thin = .18;
+    m.n = bump(n, p, .05, .10);
+    float ripple = .5 + .5 * sin((r - uTime * 1.5) * 26.);
+    vec3 glowC = mix(WARM2, vec3(1., .86, .62), smoothstep(.2, 1.1, r));
+    m.emit = dial * (.12 + .10 * uClockGlow) * (1. - mark * .65) * (1. - fr * .5);
+    m.emit += glowC * (uChime * (.40 + .42 * ripple) + .13 * uClockGlow) * smoothstep(.15, 1.1, r) * (1. - mark * .5);
+    m.emit += COLD * fr * (.55 + .25 * uFrost) + frostC * fr * .18;
   } else if (id == RIM) {
-    m.color = mix(vec3(.42, .27, .09), vec3(.72, .50, .20), noise(p * 16.)) * (.7 + .5 * f);
-    float bolt = smoothstep(.45, .2, abs(fract(atan(p.x - CLKP.x, p.y - CLKP.y) / 6.28318 * 12. + .5) - .5));
-    m.color *= 1. - .35 * bolt * smoothstep(.12, .0, abs(length(p.xy - CLKP.xy) - 1.32));
-    m.rough = .28; m.wet = .06;
-    m.emit = WARM * (uChime * .55 + .10 * uClockGlow) * (.55 + .45 * bolt);
-    float fr = smoothstep(.48, .85, noise(p * 9. + 3.)) * uFrost;
-    m.color = mix(m.color, vec3(.56, .76, .93), fr * .6);
+    float pat = noise(p * 17.) * .6 + noise(p * 50.) * .4;
+    m.color = mix(vec3(.34, .21, .07), vec3(.78, .55, .22), pat) * (.74 + .40 * f);
+    float aa = atan(p.x - CLKP.x, p.y - CLKP.y);
+    float bolt = smoothstep(.16, .05, abs(fract(aa / 6.28318 * 24. + .5) - .5) * .7);
+    m.color = mix(m.color, vec3(.90, .70, .34), bolt * .75);
+    m.color *= 1. - .30 * smoothstep(.18, .06, abs(fract(aa / 6.28318 * 12. + .5) - .5) * .55);
+    m.rough = mix(.26, .40, 1. - pat); m.wet = .07;
+    m.emit = WARM * (uChime * .70 + .14 * uClockGlow + .03 * uGlow) * (.55 + .45 * bolt);
+    // frost on the upper half and edges of the rim
+    float fr = smoothstep(.46, .84, noise(p * 9. + 3.) + .18 * noise(p * 26.)) * uFrost * smoothstep(-.6, .9, n.y + .3 * bolt);
+    m.color = mix(m.color, vec3(.64, .80, .95), fr * .55);
+    m.emit += COLD * fr * .16;
   } else if (id == HAND) {
-    m.color = vec3(.060, .075, .105) * (.8 + .4 * f); m.rough = .28; m.wet = .05;
-    m.emit = vec3(.75, .82, .95) * .05;
+    m.color = vec3(.050, .062, .095) * (.8 + .4 * f); m.rough = .26; m.wet = .06;
+    m.emit = vec3(.75, .82, .95) * (.04 + .30 * uChime);
   } else if (id == GEAR) {
-    float ang = length(p - GEAR_A) < length(p - GEAR_B) ? uGearA : uGearB; vec3 c = length(p - GEAR_A) < length(p - GEAR_B) ? GEAR_A : GEAR_B;
-    vec3 q = p - c; q.xy = turn2(q.xy, ang); float r = length(q.xy), a = atan(q.y, q.x);
-    // lathed brass: fine concentric turning rings, brushed spiral, darker recesses
-    float groove = .5 + .5 * sin(r * 165.);
-    float brushed = noise(vec2(a * 3. + 2. * sin(a * 8.), r * 24.));
-    vec3 brass = mix(vec3(.255, .145, .052), vec3(.62, .405, .145), smoothstep(.15, .85, noise(p * 5.) * .62 + groove * .10 + brushed * .28));
-    float edge = smoothstep(.80, .985, r / (.66 + .2 * smoothstep(.5, 1., r)));
-    brass = mix(brass, vec3(.86, .66, .34), edge * .55);
-    float rust = smoothstep(.55, .8, noise(p * 11. + 2.)); brass = mix(brass, vec3(.16, .085, .045), rust * .5);
-    m.color = brass; m.rough = .30; m.wet = .05; m.thin = .08;
-    float fr = smoothstep(.36, .74, noise(p * 6.5 + 3.) + .25 * noise(p * 23.)) * uFrost;
-    m.color = mix(m.color, vec3(.60, .80, .96), fr * .72);
-    m.emit = COLD * fr * (.30 + .25 * uWake) + WARM * (uChime * .10 + .05 * uWake) * smoothstep(.0, .12, q.z);
+    float dl = length(p - GEAR_A), dr = length(p - GEAR_B);
+    float ang = dl < dr ? uGearA : uGearB; vec3 c = dl < dr ? GEAR_A : GEAR_B;
+    vec3 q = p - c; q.xy = turn2(q.xy, ang); float r = length(q.xy), a = atan(q.y, q.x), rr = dl < dr ? .66 : .80;
+    float groove = .5 + .5 * sin(r * 170.);
+    float brushed = noise(vec2(a * 3. + 2. * sin(a * 8.), r * 26.));
+    vec3 brass = mix(vec3(.235, .130, .045), vec3(.66, .43, .155), smoothstep(.12, .86, noise(q * 5.5) * .58 + groove * .12 + brushed * .30));
+    float edge = smoothstep(.78, .98, r / rr);
+    brass = mix(brass, vec3(.90, .70, .38), edge * .55);
+    float spoke = smoothstep(.62, .86, r / rr);
+    brass *= mix(.76, 1.06, spoke);                                                 // spokes sit a little brighter than the web
+    float rust = smoothstep(.54, .80, noise(q * 11. + 2.));
+    brass = mix(brass, vec3(.17, .085, .040), rust * .50);
+    m.color = brass; m.rough = .30; m.wet = .06; m.thin = .07;
+    float fr = smoothstep(.38, .76, noise(q * 6.5 + 3.) + .22 * noise(q * 23.) + .18 * uFrost) * uFrost;
+    fr = max(fr, smoothstep(.62, .92, noise(q * 3.1 + 7.)) * uFrost * .65);
+    m.color = mix(m.color, vec3(.66, .83, .97), fr * .78);
+    m.rough = mix(m.rough, .18, fr * .8);
+    m.emit = COLD * fr * (.55 + .30 * uWake) + WARM * (uChime * .12 + .06 * uWake) * smoothstep(-.05, .10, q.z) * (.5 + .5 * spoke)
+           + vec3(.22, .30, .46) * edge * .05;
   } else if (id == BODY) {
-    vec3 q = (p - uBodyPos) * uBody;
-    float ang = atan(q.x, q.z);
-    // felted wool coat
-    vec3 coat = mix(vec3(.215, .105, .052), vec3(.345, .178, .086), noise(vec2(ang * 6., q.y * 9.)));
-    coat *= .86 + .20 * noise(q.xy * 90.) + .12 * noise(q.zy * 34.);
-    coat *= .84 + .26 * smoothstep(.20, .95, q.y);
-    float front = smoothstep(.02, .10, q.z);
-    // coat opening over her cream chest fur
-    float halfW = .048 + .038 * smoothstep(.95, .45, q.y);
-    float openC = smoothstep(halfW + .016, halfW - .008, abs(q.x - .012)) * front * smoothstep(.375, .43, q.y) * smoothstep(1.02, .92, q.y);
-    vec3 chest = mix(vec3(.74, .58, .38), vec3(.96, .84, .63), noise(vec2(q.x * 44., q.y * 11.)) * .6 + noise(vec2(q.x * 30., q.y * 6.)) * .4);
-    chest *= .82 + .26 * noise(vec2(q.x * 70., q.y * 13.));
-    float lap = smoothstep(.026, .008, abs(abs(q.x - .012) - (halfW + .016))) * front * smoothstep(.40, .48, q.y) * smoothstep(1.0, .90, q.y);
-    vec3 col = mix(coat, vec3(.43, .240, .118) * (.86 + .22 * noise(q.xy * 80.)), lap * .85);
-    col = mix(col, chest, openC);
-    // hem piping and pocket flaps
-    float hem = smoothstep(.020, .006, abs(q.y - .368)) * smoothstep(-.10, .0, q.z);
-    col = mix(col, vec3(.40, .225, .110), hem * .75);
-    float pocket = smoothstep(.022, .008, abs(q.y - .492)) * smoothstep(.130, .105, abs(abs(q.x) - .150)) * front;
-    col = mix(col, vec3(.135, .068, .035), pocket * .85);
-    // three brass buttons
-    float bd3 = min(min(length(vec2(q.x - .105, q.y - .855)), length(vec2(q.x - .112, q.y - .735))), length(vec2(q.x - .112, q.y - .615)));
-    float button = smoothstep(.036, .028, bd3) * smoothstep(.03, .10, q.z);
-    float brim = smoothstep(.036, .030, bd3) * (1. - smoothstep(.027, .022, bd3)) * smoothstep(.03, .10, q.z);
-    col = mix(col, vec3(.50, .32, .10), button);
-    col = mix(col, vec3(.80, .58, .21), brim);
-    // the brass keyhole plate on her back
+    vec3 q = (p - uBodyPos) * uBody; float ang = atan(q.x, q.z);
+    float wool = noise(q * 90.) * .5 + noise(vec2(ang * 22., q.y * 30.)) * .5;
+    float felt = noise(vec2(ang * 6., q.y * 9.));
+    vec3 coat = mix(vec3(.180, .082, .038), vec3(.330, .160, .074), felt) * (.82 + .26 * wool);
+    coat *= .80 + .32 * smoothstep(.24, .95, q.y);
+    float front = smoothstep(.02, .12, q.z);
+    float halfW = .028 + .088 * smoothstep(.42, .95, q.y);
+    float open = smoothstep(halfW + .014, halfW - .010, abs(q.x - .012)) * front * smoothstep(.38, .43, q.y) * smoothstep(1.05, .95, q.y);
+    coat = mix(coat, vec3(.040, .022, .015), open * .88);
+    vec3 chest = mix(vec3(.72, .55, .34), vec3(.97, .85, .62), noise(vec2(q.x * 42., q.y * 12.)) * .6 + noise(vec2(q.x * 28., q.y * 70.)) * .4);
+    chest *= .82 + .24 * noise(vec2(q.x * 70., q.y * 14.));
+    vec3 col = mix(coat, chest, open);
+    // folded lapels along both sides of the opening
+    float lapD = abs(abs(q.x - .012) - (halfW + .034));
+    float lapBand = smoothstep(.050, .012, lapD) * front * smoothstep(.50, .60, q.y) * smoothstep(1.04, .92, q.y);
+    col = mix(col, mix(coat * 1.30, vec3(.40, .22, .11), .55), lapBand * .92);
+    float lapEdge = smoothstep(.009, .002, abs(lapD - .040)) * front * smoothstep(.50, .60, q.y) * smoothstep(1.04, .92, q.y);
+    col = mix(col, vec3(.54, .33, .16), lapEdge * .55);
+    // two columns of brass buttons
+    float yy = (q.y - .565) / .088, fy = fract(yy) - .5, bx = abs(q.x) - .155;
+    float bv = step(0., yy) * step(yy, 4.) * front;
+    float bd = length(vec2(bx, fy * .088));
+    float button = smoothstep(.028, .021, bd) * bv, brim = smoothstep(.028, .024, bd) * (1. - smoothstep(.022, .017, bd)) * bv;
+    col = mix(col, vec3(.46, .29, .09), button * .95);
+    col = mix(col, vec3(.86, .64, .26), brim * .9);
+    col = mix(col, vec3(.72, .50, .18), smoothstep(.006, .002, length(vec2(bx, fy * .088))) * bv * .8);
+    // leather belt with a brass buckle
+    float beltB = smoothstep(.040, .030, abs(q.y - .505 + .012 * sin(ang * 2.))) * smoothstep(.10, .02, q.z) ;
+    col = mix(col, vec3(.048, .026, .015) * (.8 + .4 * noise(q.xy * 60.)), beltB * .95);
+    col = mix(col, vec3(.46, .30, .12), smoothstep(.006, .002, abs(abs(q.y - .505) - .032)) * beltB * .5);
+    float bk = max(abs(q.x) - .054, abs(q.y - .505) - .046);
+    float buckle = smoothstep(.006, -.004, bk) * smoothstep(.05, .12, q.z);
+    float bh = max(abs(q.x) - .034, abs(q.y - .505) - .026);
+    col = mix(col, vec3(.62, .43, .16), buckle);
+    col = mix(col, vec3(.10, .055, .025), smoothstep(.004, -.003, bh) * smoothstep(.06, .12, q.z));
+    col = mix(col, vec3(.64, .45, .18), smoothstep(.010, .004, abs(q.x)) * smoothstep(.022, .012, abs(q.y - .505)) * buckle);
+    // hip pocket flaps, stitched hem and seams
+    float pk = smoothstep(.024, .010, abs(q.y - .448)) * smoothstep(.130, .105, abs(abs(q.x) - .178)) * front;
+    col = mix(col, coat * .72, pk * .9);
+    col = mix(col, vec3(.44, .25, .11), smoothstep(.006, .002, abs(abs(q.y - .448) - .024)) * smoothstep(.130, .105, abs(abs(q.x) - .178)) * front * .5);
+    float hem = smoothstep(.018, .005, abs(q.y - .368)) * smoothstep(.15, -.05, q.z);
+    col = mix(col, vec3(.36, .19, .09), hem * .55);
+    float seamB = smoothstep(.006, .002, abs(q.x)) * smoothstep(0., -.12, q.z) * smoothstep(.40, .50, q.y);
+    col = mix(col, coat * .60, seamB * .7);
+    float seamS = smoothstep(.008, .002, abs(abs(ang) - 1.15)) * smoothstep(.45, .55, q.y);
+    col = mix(col, coat * .68, seamS * .6);
+    // the brass keyhole plate on her back, glowing while the key is in
     float sock = length(vec2(q.x, q.y - .70)); float backm = smoothstep(-.04, -.14, q.z);
-    float plate = smoothstep(.150, .132, sock) * backm;
-    col = mix(col, vec3(.24, .15, .060) * (.82 + .3 * noise(q.xy * 44.)), plate * .90);
-    float pring = smoothstep(.150, .141, sock) * (1. - smoothstep(.131, .125, sock)) * backm;
-    col = mix(col, vec3(.62, .42, .15), pring);
-    float hole = smoothstep(.078, .058, sock) * backm;
-    float ring = smoothstep(.030, .012, abs(sock - .098)) * backm;
-    col = mix(col, vec3(.012, .010, .014), hole);
-    col = mix(col, vec3(.50, .33, .12), ring);
-    m.color = col; m.rough = .60; m.wet = .025; m.thin = .18;
-    m.n = mix(furBump(n, q, vec3(36., 15., 36.), .035), furBump(n, q, vec3(56., 12., 56.), .07), openC);
-    m.emit = WARM * ring * uHeart * (1.3 + 1.7 * uHeart) + WARM * hole * uHeart * .20;
+    float plate = smoothstep(.152, .134, sock) * backm;
+    col = mix(col, vec3(.24, .15, .060) * (.82 + .3 * noise(q.xy * 44.)), plate * .92);
+    float pring = smoothstep(.152, .143, sock) * (1. - smoothstep(.133, .127, sock)) * backm;
+    col = mix(col, vec3(.66, .46, .16), pring);
+    float hole = smoothstep(.080, .058, sock) * backm;
+    float ring = smoothstep(.032, .014, abs(sock - .100)) * backm;
+    col = mix(col, vec3(.010, .008, .012), hole);
+    col = mix(col, vec3(.54, .36, .13), ring);
+    m.color = col; m.rough = .62; m.wet = .025; m.thin = .20;
+    m.n = furBump(n, q, vec3(38., 15., 38.), .035);
+    m.emit = WARM * ring * uHeart * (1.4 + 1.6 * uHeart) + WARM * hole * uHeart * .22 + WARM * pring * .03 * uGlow;
   } else if (id == HEAD) {
-    vec3 q = (p - uHeadPos) * uHead;
-    float ang = atan(q.x, q.z);
-    // ginger-brown fur: soft patches, then fine directional strands
-    float patch1 = noise(vec2(ang * 5., q.y * 12.));
-    float strand = noise(vec2(ang * 34., q.y * 20.)) * .55 + noise(vec2(q.x * 80., q.y * 24.)) * .45;
-    vec3 fur = mix(vec3(.345, .165, .078), vec3(.515, .275, .132), patch1);
-    fur *= .80 + .32 * strand;
-    fur *= .86 + .22 * smoothstep(-.18, .22, q.y);
-    // white muzzle and cheek fluff
+    vec3 q = (p - uHeadPos) * uHead; float ang = atan(q.x, q.z);
+    float strand = noise(vec2(ang * 36., q.y * 22.)) * .55 + noise(vec2(q.x * 84., q.y * 26.)) * .45;
+    vec3 fur = mix(vec3(.310, .140, .062), vec3(.520, .270, .125), noise(vec2(ang * 5., q.y * 12.)));
+    fur *= .78 + .34 * strand;
+    fur *= .82 + .28 * smoothstep(-.18, .24, q.y);
+    float earR = smoothstep(.195, .245, abs(q.x)) * smoothstep(.26, .33, q.y);
+    fur = mix(fur, fur * vec3(.72, .68, .70), earR * .6);
     float muz = smoothstep(.36, .16, length((q - vec3(0., -.062, .208)) / vec3(.195, .152, .208))) * smoothstep(.05, .16, q.z);
-    float cheek = smoothstep(.16, .04, length(q.xy - vec2(sign(q.x) * .175, -.065))) * smoothstep(.06, .16, q.z);
-    vec3 pale = mix(vec3(.74, .62, .45), vec3(.96, .88, .72), strand);
-    vec3 col = mix(fur, pale, clamp(muz * .95 + cheek * .40, 0., 1.));
-    // rosy blush when she is happy
-    float blush = smoothstep(.13, .03, length(q.xy - vec2(sign(q.x) * .185, -.03))) * smoothstep(.14, .22, q.z);
-    col = mix(col, vec3(.84, .42, .34), blush * (.10 + .42 * clamp(uFace.z, 0., 1.)));
-    // dark liner round each eye
-    float ed = length(vec2(abs(q.x) - .128, (q.y - .066) * .92)) - .064;
-    col = mix(col, vec3(.10, .052, .034), smoothstep(.008, .0, abs(ed)) * smoothstep(.20, .25, q.z) * .7);
-    // lighter brow tufts
-    col = mix(col, vec3(.50, .33, .20), smoothstep(.075, .045, length((q - vec3(sign(q.x) * .132, .156, .232)) / vec3(.072, .020, .030))) * .55);
-    // small dark smile under the nose
-    float mo = abs(q.y - (-.150 + 1.25 * q.x * q.x));
-    float mouth = smoothstep(.014, .005, mo) * smoothstep(.130, .075, abs(q.x)) * smoothstep(.32, .37, q.z);
-    col = mix(col, vec3(.16, .075, .060), mouth * .88);
-    // whiskers
-    float wk = 0.;
-    for (int i = 0; i < 3; i++) {
-      float kk = float(i) - 1.;
-      float sgn = sign(q.x);
-      vec3 a2 = vec3(.100 * sgn, -.100 + kk * .020, .335), b2 = vec3(.300 * sgn, -.075 + kk * .045 - .012 * kk * kk, .258 + kk * .010), d2 = b2 - a2;
-      float s1 = clamp(dot(q - a2, d2) / dot(d2, d2), 0., 1.);
-      float dist = length(q - a2 - d2 * s1) - mix(.0044, .0020, s1);
-      wk = max(wk, smoothstep(.0034, .0, dist) * step(.09, abs(q.x)));
-    }
-    col = mix(col, vec3(.93, .86, .74), wk * .9);
-    m.color = col; m.rough = .56; m.wet = .025; m.thin = .30;
-    m.n = furBump(n, q, vec3(34., 17., 34.), .045 + .035 * muz);
+    float cheek = smoothstep(.17, .05, length(q.xy - vec2(sign(q.x) * .172, -.068))) * smoothstep(.06, .16, q.z);
+    vec3 pale = mix(vec3(.72, .60, .43), vec3(.96, .88, .72), strand);
+    vec3 col = mix(fur, pale, clamp(muz * .95 + cheek * .44, 0., 1.));
+    // cheek fluff tips stay pale
+    col = mix(col, pale, smoothstep(.15, .22, abs(q.x)) * smoothstep(.06, -.02, abs(q.y + .075)) * smoothstep(.02, .09, q.z) * (1. - smoothstep(.14, .20, q.z)) * .7);
+    float blush = smoothstep(.12, .03, length(q.xy - vec2(sign(q.x) * .19, -.045))) * smoothstep(.14, .22, q.z);
+    col = mix(col, vec3(.82, .40, .33), blush * (.10 + .40 * clamp(uFace.z, 0., 1.)));
+    // dark lash line hugging the eye
+    vec3 lq = q - vec3(sign(q.x) * .124, .066, .226);
+    float lr = length(lq / vec3(.052, .056, .044));
+    float lash = smoothstep(.11, .0, abs(lr - 1.02)) * smoothstep(.20, .26, q.z) * smoothstep(.30, .24, q.z);
+    col = mix(col, vec3(.11, .055, .030), lash * .55);
+    // brow highlight above the eyes
+    float browL = smoothstep(.055, .015, length((q - vec3(sign(q.x) * .130, .168, .206)) / vec3(.085, .030, .050)));
+    col = mix(col, vec3(.46, .29, .16), browL * .35 * (1. - earR));
+    // mouth: a soft dark curve that smiles or turns down with her face
+    float my = -.140 + (1.5 * clamp(uFace.z, 0., 1.) - 1.1 * uFace.y) * q.x * q.x + .008 * clamp(uFace.z - .3, 0., 1.) * smoothstep(.07, .02, abs(q.x));
+    float mw = smoothstep(.15, .06, abs(q.x));
+    float mouth = smoothstep(.0095, .003, abs(q.y - my)) * mw * smoothstep(.30, .35, q.z);
+    col = mix(col, vec3(.15, .060, .050), mouth * .90);
+    // little teeth under the nose
+    float teeth = smoothstep(.032, .020, abs(q.x)) * smoothstep(-.120, -.132, q.y) * smoothstep(-.158, -.148, q.y) * smoothstep(.355, .368, q.z);
+    col = mix(col, vec3(.93, .90, .80), teeth * .92);
+    // whiskers read as pale threads
+    float wm = smoothstep(.25, .30, q.z) * smoothstep(.13, .19, abs(q.x)) * smoothstep(.035, .012, abs(q.y + .092));
+    col = mix(col, vec3(.90, .86, .78), wm * .9);
+    m.color = col; m.rough = .56; m.wet = .025; m.thin = .32;
+    m.n = furBump(n, q, vec3(34., 17., 34.), .045 + .035 * muz * (1. - teeth));
   } else if (id == EARIN) {
     vec3 q = (p - uHeadPos) * uHead;
-    float rr = length(vec2(abs(q.x) - .240, q.y - .288));
-    vec3 col = mix(vec3(.78, .36, .32), vec3(.94, .62, .55), smoothstep(.10, .015, rr));
-    col *= .82 + .20 * noise(vec2(atan(q.x, q.z) * 26., q.y * 30.));
-    m.color = col; m.rough = .62; m.thin = .48;
+    float rr = length(vec2(abs(q.x) - .238, q.y - .286) / vec2(.076, .122));
+    float rad = noise(vec2(atan(q.x, q.z) * 30., rr * 6.)) * .5 + noise(q * 70.) * .5;
+    vec3 col = mix(vec3(.46, .23, .22), vec3(.80, .52, .46), smoothstep(.9, .15, rr)) * (.82 + .26 * rad);
+    col = mix(col, vec3(.90, .74, .64), smoothstep(.36, .10, rr) * .25);
+    m.color = col; m.rough = .64; m.thin = .50;
+    m.n = furBump(n, q, vec3(60., 60., 60.), .03);
   } else if (id == EYE) {
-    vec3 q = (p - uHeadPos) * uHead; float op = clamp(uFace.x, 0., 1.15);
-    vec3 ec = vec3(sign(q.x) * .128, .066, .262), er = vec3(.056, max(.010, .062 * op), .046);
+    vec3 q = (p - uHeadPos) * uHead; float s = sign(q.x);
+    vec3 ec = vec3(s * .124, .066, .226), er = vec3(.050, max(.011, .054 * clamp(uFace.x, 0., 1.15)), .040);
     vec3 v = normalize((q - ec) / er);
-    vec2 g = vec2(sin(uGaze.x), sin(uGaze.y) * .8);
-    vec2 d = v.xy - g * .52; float rr = length(d);
-    vec3 iris = mix(vec3(.25, .30, .08), vec3(.92, .60, .18), smoothstep(.58, .20, rr));
-    iris *= .82 + .25 * smoothstep(.5, .0, rr);
-    vec3 col = mix(vec3(.93, .90, .84), vec3(.62, .54, .48), smoothstep(.64, 1.0, rr));         // warm white of the eye
-    col = mix(col, vec3(.035, .028, .022), smoothstep(.70, .62, rr));                              // limbal ring
-    col = mix(col, iris, smoothstep(.64, .58, rr));
-    col = mix(col, vec3(.012, .009, .010), smoothstep(.30, .25, rr));                              // pupil
-    col *= mix(.62, 1., smoothstep(.55, .05, v.y));                                                // soft lid shadow
-    float hl = smoothstep(.16, .06, length(d - vec2(-.19, .24))) + .55 * smoothstep(.09, .035, length(d - vec2(.21, -.16)));
-    col += vec3(1., .97, .90) * hl * 1.15;
-    col = mix(col * .8, col, smoothstep(.08, .22, op));                                            // sleeping eye
-    m.color = col; m.rough = .04; m.wet = .05; m.thin = .10;
-    m.emit = iris * .14 * clamp(uFace.w, 0., 1.2) * (1. - smoothstep(.40, .70, rr)) + vec3(1., .95, .84) * hl * (.8 + .6 * clamp(uFace.w, 0., 1.2));
+    vec2 g = vec2(sin(uGaze.x), sin(uGaze.y) * .85);
+    vec2 d = v.xy - g * .50; float rr = length(d);
+    vec3 iris = mix(vec3(.17, .075, .025), vec3(.66, .36, .11), smoothstep(.56, .22, rr));
+    iris = mix(iris, vec3(.94, .64, .25), smoothstep(.30, .20, rr) * .55);
+    vec3 col = mix(vec3(.92, .89, .82), vec3(.60, .52, .46), smoothstep(.64, 1.0, rr));
+    col = mix(col, vec3(.032, .024, .018), smoothstep(.72, .65, rr));
+    col = mix(col, iris, smoothstep(.68, .60, rr));
+    col = mix(col, vec3(.010, .007, .006), smoothstep(.27, .21, rr));
+    col *= mix(.56, 1., smoothstep(.55, .08, v.y));
+    float hl = smoothstep(.17, .06, length(d - vec2(-.18, .24))) + .5 * smoothstep(.09, .03, length(d - vec2(.20, -.15)));
+    col += vec3(1., .96, .88) * hl * 1.25;
+    m.color = col; m.rough = .04; m.wet = .06; m.thin = .10;
+    m.emit = iris * .10 * clamp(uFace.w, 0., 1.2) * (1. - smoothstep(.40, .68, rr)) + vec3(1., .95, .85) * hl * (.65 + .5 * clamp(uFace.w, 0., 1.2));
   } else if (id == NOSE) {
     vec3 q = (p - uHeadPos) * uHead;
-    vec3 nc = mix(vec3(.24, .080, .072), vec3(.42, .155, .135), smoothstep(-.02, .03, q.z + q.y * .4));
-    m.color = nc; m.rough = .10; m.wet = .12; m.emit = vec3(.3, .1, .08) * .04;
+    vec3 nc = mix(vec3(.21, .070, .066), vec3(.46, .170, .150), smoothstep(-.02, .03, q.z + q.y * .4));
+    m.color = nc; m.rough = .10; m.wet = .14; m.emit = vec3(.30, .10, .08) * .05;
   } else if (id == SCARF) {
     vec3 q = (p - uBodyPos) * uBody;
-    float rib = .5 + .5 * sin(atan(q.z, q.x) * 42. + q.y * 90.);
-    float stripe = smoothstep(.82, .94, abs(fract(q.y * 7.5 - q.x * 3.2 + q.z * 2.) - .5) * 2.);
-    vec3 teal = mix(vec3(.028, .26, .30), vec3(.085, .39, .42), noise(q * 16.));
-    vec3 cream = vec3(.80, .70, .47) * (.86 + .18 * rib);
-    vec3 col = mix(teal * (.84 + .22 * rib), cream, stripe * .85);
-    m.color = col; m.rough = .66; m.thin = .38;
+    float rib = .5 + .5 * sin(atan(q.z, q.x) * 44. + q.y * 92.);
+    float stripe = smoothstep(.78, .93, abs(fract(q.y * 6.8 - q.x * 2.8 + q.z * 2.1) - .5) * 2.);
+    vec3 teal = mix(vec3(.018, .225, .265), vec3(.070, .40, .44), noise(q * 16.));
+    vec3 cream = vec3(.86, .74, .47) * (.84 + .20 * rib);
+    vec3 col = mix(teal * (.84 + .24 * rib), cream, stripe * .88);
+    col *= .86 + .16 * smoothstep(.0, .05, abs(fract(q.y * 6.8 - q.x * 2.8 + q.z * 2.1) - .5) * 2.);
+    m.color = col; m.rough = .68; m.thin = .40;
     m.n = furBump(n, q, vec3(52., 34., 52.), .05);
-    m.emit = vec3(.03, .13, .15) * .08;
+    m.emit = vec3(.02, .10, .12) * .06;
   } else if (id == FOOT) {
     float dl = length(p - uFootL), dr = length(p - uFootR);
     vec3 foot = dl < dr ? uFootL : uFootR; mat3 FT = dl < dr ? uFootLTurn : uFootRTurn;
     vec3 fq = (p - foot) * FT;
-    vec3 leather = mix(vec3(.105, .052, .028), vec3(.27, .145, .068), noise(fq * 26.)) * (.84 + .22 * noise(fq * 80.));
-    float toe = smoothstep(.085, .115, fq.z);
-    leather *= .82 + .30 * toe;
-    float sole = smoothstep(.030, .006, fq.y);
-    leather = mix(leather, vec3(.020, .016, .014), sole);
-    float cuff = smoothstep(.36, .06, length((fq - vec3(0., .150, -.062)) / vec3(.092, .034, .094)) - .45);
-    vec3 cfur = mix(vec3(.55, .38, .21), vec3(.82, .66, .44), noise(fq * 38.));
-    vec3 col = mix(leather, cfur, cuff * .92);
-    m.color = col; m.rough = mix(.36, .62, cuff); m.wet = .06 * (1. - cuff); m.thin = .10;
-    m.n = furBump(n, fq, vec3(36., 36., 36.), .03);
+    float grain = noise(fq * 26.) * .6 + noise(fq * 80.) * .4;
+    vec3 leather = mix(vec3(.095, .045, .024), vec3(.30, .155, .070), grain) * (.82 + .26 * noise(fq * 9.));
+    float toe = smoothstep(.075, .125, fq.z); leather *= .80 + .34 * toe;
+    leather = mix(leather, vec3(.36, .22, .10), smoothstep(.006, .0, abs(fq.z - .085)) * smoothstep(.030, .045, fq.y) * .35);
+    float sole = smoothstep(.028, .010, fq.y);
+    leather = mix(leather, vec3(.018, .015, .013), sole);
+    leather = mix(leather, vec3(.34, .21, .09), smoothstep(.008, .002, abs(fq.y - .034)) * .6);
+    float lc = smoothstep(.010, .002, abs(fract(fq.z * 36.) - .5) * .028) * smoothstep(.052, .026, abs(fq.x)) * smoothstep(.058, .074, fq.y) * smoothstep(.108, .086, fq.y) * smoothstep(.040, .062, fq.z);
+    leather = mix(leather, vec3(.62, .48, .26), lc * .85);
+    float cuff = smoothstep(1.22, .82, length((fq - vec3(0., .150, -.040)) / vec3(.102, .042, .104)));
+    vec3 cfur = mix(vec3(.54, .37, .21), vec3(.86, .70, .48), noise(fq * 42.));
+    vec3 col = mix(leather, cfur, cuff * .94);
+    m.color = col; m.rough = mix(.34, .64, cuff); m.wet = .07 * (1. - cuff); m.thin = .12;
+    m.n = mix(bump(n, fq, .03, .12), furBump(n, fq, vec3(40.), .05), cuff);
   } else if (id == LEG) {
-    vec3 q = (p - uBodyPos) * uBody;
-    vec3 col = mix(vec3(.185, .090, .045), vec3(.30, .155, .075), noise(vec2(atan(q.x, q.z) * 8., q.y * 14.))) * (.82 + .28 * noise(q * 60.));
-    m.color = col; m.rough = .62; m.thin = .15;
+    vec3 q = (p - uBodyPos) * uBody; float ang = atan(q.x, q.z);
+    vec3 col = mix(vec3(.150, .072, .036), vec3(.285, .145, .072), noise(vec2(ang * 8., q.y * 14.))) * (.80 + .30 * noise(q * 60.));
+    float band = smoothstep(.012, .004, abs(q.y - .180));
+    col = mix(col, vec3(.42, .30, .18), band * .45);
+    m.color = col; m.rough = .64; m.thin = .16;
     m.n = furBump(n, q, vec3(34., 18., 34.), .045);
   } else if (id == TAIL) {
     vec3 q = (p - uBodyPos) * uBody;
     float curl = atan(q.z + .45, q.x - .15);
-    vec3 col = mix(vec3(.38, .20, .12), vec3(.60, .37, .24), noise(vec2(curl * 15., q.y * 24.)));
+    vec3 col = mix(vec3(.36, .185, .10), vec3(.62, .38, .22), noise(vec2(curl * 15., q.y * 24.)));
     col *= .80 + .30 * noise(vec2(curl * 46., q.x * 30.));
-    col = mix(col, vec3(.70, .50, .40), smoothstep(.64, .54, q.x + q.y * .22) * .22);
-    m.color = col; m.rough = .50; m.thin = .38;
+    col = mix(col, vec3(.80, .62, .46), smoothstep(.36, .54, q.y + q.x * .25) * .55);
+    m.color = col; m.rough = .50; m.thin = .40;
     m.n = furBump(n, q, vec3(40., 40., 30.), .05);
   } else if (id == KEY) {
     vec3 q = (p - uKeyPos) * uKeyRot;
-    float gemT = smoothstep(.062, .042, length(q - vec3(0., .112, 0.))) + smoothstep(.052, .034, length(q - vec3(0., 0., 0.)));
-    vec3 gold = mix(vec3(.74, .48, .15), vec3(1., .76, .34), noise(q * 28.));
-    m.color = mix(gold, vec3(.92, .90, .84), gemT * .7); m.rough = .22; m.wet = .07;
-    float pulse = .82 + .18 * sin(uTime * 5.5);
-    vec3 warmE = mix(WARM, WARM2, smoothstep(0., .3, q.z)) * (.72 + .40 * pulse);
-    vec3 gemE = mix(vec3(1., .78, .40), vec3(1., .93, .78), .5 + .5 * sin(uTime * 4.5));
-    m.emit = mix(warmE, gemE * 1.0, gemT) * uGlow * (.82 + .42 * gemT);
+    float gem = smoothstep(.042, .020, length(q));
+    vec3 gold = mix(vec3(.70, .46, .14), vec3(1., .80, .38), noise(q * 28.));
+    gold *= .88 + .20 * smoothstep(.5, .9, noise(q * vec3(46., 9., 46.)));
+    m.color = mix(gold, vec3(.97, .92, .84), gem * .7); m.rough = .20; m.wet = .09;
+    float pulse = .84 + .16 * sin(uTime * 5.5);
+    vec3 warmE = mix(WARM, WARM2, smoothstep(0., .3, q.z)) * (.90 + .50 * pulse);
+    vec3 gemE = mix(vec3(1., .78, .38), vec3(1., .96, .82), .5 + .5 * sin(uTime * 4.6));
+    float ringB = smoothstep(.070, .095, length(q.xy)) * smoothstep(.155, .125, length(q.xy));
+    m.emit = mix(warmE * (.55 + .45 * ringB), gemE * 1.35, gem) * uGlow * (.95 + .50 * gem);
   } else if (id == CRANK) {
-    float grip = smoothstep(.112, .074, length(p - uCrankHandle));
-    vec3 brass = mix(vec3(.40, .23, .065), vec3(.90, .62, .20), noise(p * 26.));
-    vec3 red = mix(vec3(.42, .055, .028), vec3(.88, .19, .060), noise(p * 38.));
-    m.color = mix(brass, red, grip); m.rough = .27; m.wet = .07;
-    m.emit = WARM * (.05 + .09 * grip) * (.4 + .6 * uGlow);
+    float grip = smoothstep(.125, .085, length(p - uCrankHandle));
+    vec3 brass = mix(vec3(.40, .23, .065), vec3(.90, .64, .22), noise(p * 26.));
+    vec3 red = mix(vec3(.40, .050, .024), vec3(.86, .18, .055), .5 + .5 * sin(atan(p.y - uCrankHandle.y, p.x - uCrankHandle.x) * 10. + p.z * 160.));
+    red *= .82 + .28 * noise(p * 60.);
+    m.color = mix(brass, red, grip); m.rough = .27; m.wet = .08;
+    m.emit = WARM * (.05 + .10 * grip) * (.4 + .6 * uGlow);
   } else if (id == BROKEN) {
     vec3 bq = (p - uBrokenPos) * uBrokenRot;
-    float grip = smoothstep(.122, .074, length(bq));
-    vec3 brass = mix(vec3(.40, .23, .065), vec3(.90, .62, .20), noise(p * 26.));
-    vec3 red = mix(vec3(.42, .055, .028), vec3(.88, .19, .060), noise(p * 38.));
-    m.color = mix(brass, red, grip); m.rough = .27; m.wet = .07;
-    m.emit = WARM * (.05 + .10 * grip) * (.4 + .6 * uGlow);
+    float grip = smoothstep(.125, .080, length(bq));
+    vec3 brass = mix(vec3(.40, .23, .065), vec3(.90, .64, .22), noise(p * 26.));
+    vec3 red = mix(vec3(.40, .050, .024), vec3(.86, .18, .055), .5 + .5 * sin(atan(bq.y, bq.x) * 10. + bq.z * 160.));
+    m.color = mix(brass, red, grip); m.rough = .27; m.wet = .08;
+    m.emit = WARM * (.05 + .11 * grip) * (.4 + .6 * uGlow);
   } else if (id == HUB) {
     vec2 hq = p.xy - uCrankHub.xy; float rr = length(hq), sq = max(abs(hq.x), abs(hq.y));
-    float rim = smoothstep(.084, .100, rr) * smoothstep(.139, .131, rr);
-    float edge = smoothstep(.040, .050, sq) * smoothstep(.070, .058, sq);
+    float rim = smoothstep(.080, .100, rr) * smoothstep(.140, .131, rr);
+    float edge = smoothstep(.038, .050, sq) * smoothstep(.074, .060, sq);
     float front = smoothstep(.10, .045, abs(p.z - uCrankHub.z));
+    float riv = smoothstep(.020, .008, length(vec2(abs(hq.x), abs(hq.y)) - vec2(.096, .096)));
     vec3 iron = mix(vec3(.040, .032, .028), vec3(.135, .100, .068), noise(p * 28.));
-    vec3 brass = mix(vec3(.38, .22, .060), vec3(.80, .54, .17), noise(p * 23.));
+    vec3 brass = mix(vec3(.38, .22, .060), vec3(.82, .56, .18), noise(p * 23.));
     vec3 col = mix(iron, brass, rim);
-    float socket = smoothstep(.060, .040, sq) * front;
+    col = mix(col, vec3(.88, .68, .30), riv * .8);
+    float socket = smoothstep(.062, .040, sq) * front;
     col = mix(col, vec3(.008, .007, .009), socket);
-    m.color = col; m.rough = .27; m.wet = .07;
-    m.emit = WARM * (.018 + .055 * rim + .06 * edge + .05 * socket) * (.35 + .65 * uGlow);
+    m.color = col; m.rough = .27; m.wet = .08;
+    m.emit = WARM * uGlow * (.045 + .10 * rim + .07 * edge + .16 * socket) + WARM * uChime * .12 * rim;
   } else if (id == ARM) {
     float hL = length(p - uHandL), hR = length(p - uHandR);
     float hd = min(hL, hR);
-    vec3 sleeve = mix(vec3(.205, .100, .050), vec3(.325, .168, .082), noise(p * 14.)) * (.86 + .22 * noise(p * 70.));
-    float cuffM = smoothstep(.190, .160, hd) * smoothstep(.095, .125, hd);
-    float pawM = smoothstep(.128, .092, hd);
+    vec3 sleeve = mix(vec3(.18, .085, .040), vec3(.33, .165, .078), noise(p * 14.)) * (.86 + .22 * noise(p * 70.));
+    float cuffM = smoothstep(.205, .165, hd) * smoothstep(.085, .125, hd);
+    float pawM = smoothstep(.132, .086, hd);
     vec3 cfur = mix(vec3(.56, .40, .23), vec3(.86, .70, .48), noise(p * 40.));
-    vec3 paw = mix(vec3(.74, .58, .40), vec3(.95, .84, .65), noise(p * 55.));
-    vec3 col = mix(sleeve, cfur, cuffM * .9);
+    vec3 paw = mix(vec3(.72, .56, .38), vec3(.95, .84, .65), noise(p * 55.));
+    vec3 col = mix(sleeve, cfur, cuffM * .92);
     col = mix(col, paw, pawM * .95);
-    float toe = smoothstep(.060, .03, hd);
-    col *= 1. - .18 * toe * pawM * step(.5, fract(p.x * 190. + p.y * 40.));   // little finger grooves on the paws
-    m.color = col; m.rough = .56; m.thin = .22;
+    vec3 hp = hL < hR ? uHandL : uHandR;
+    float toe = smoothstep(.062, .025, hd);
+    col *= 1. - .22 * toe * pawM * smoothstep(.25, .55, noise(vec2(atan(p.y - hp.y, p.x - hp.x) * 6., p.z * 150.)));
+    m.color = col; m.rough = .58; m.thin = .22;
     m.n = furBump(n, p, vec3(42., 42., 42.), .045);
+  } else if (id == IRON) {
+    vec3 iron = mix(vec3(.034, .033, .040), vec3(.115, .098, .080), noise(p * 9.));
+    float rust = smoothstep(.50, .78, noise(p * 7. + 4.) * .7 + noise(p * 21.) * .3);
+    iron = mix(iron, vec3(.27, .110, .042) * (.62 + .58 * noise(p * 40.)), rust * .74);
+    iron = mix(iron, vec3(.21, .24, .29), smoothstep(.58, .82, noise(p * 23.)) * .32);
+    float sn = smoothstep(.45, .92, n.y) * smoothstep(.42, .82, noise(p * 12.) + .20 + .30 * uFrost);
+    vec3 snowC = mix(vec3(.58, .70, .87), vec3(.93, .96, 1.), noise(p * 20.));
+    vec3 col = mix(iron, snowC, sn * .88);
+    float fr = smoothstep(.52, .86, noise(p * 8. + 11.)) * uFrost * smoothstep(-.1, .5, n.y + .4 * sn);
+    col = mix(col, vec3(.62, .79, .95), fr * .50);
+    m.color = col; m.rough = mix(mix(.34, .68, rust), .72, sn); m.wet = .10 * (1. - rust) * (1. - sn); m.thin = .04;
+    m.n = bump(n, p, .035, .18 * (1. - sn));
+    m.emit = COLD * (fr * .12 + sn * .03);
+  } else if (id == WOOD) {
+    float vert = step(1.5, abs(p.x)) * step(abs(p.z + 3.02), .36) * step(p.y, 4.78);
+    float a = mix(p.x + p.z * .6, p.y, vert);
+    float b = mix(p.y + .35 * p.z, p.z + 3.02 + (abs(p.x) - 1.72) * .8, vert);
+    float ring = sin(b * 150. + 4.5 * noise(vec2(a * 1.6, b * 9.)) + 6. * noise(vec2(a * 7., b * 40.)));
+    float fiber = noise(vec2(a * 4., b * 170.)) * .6 + noise(vec2(a * 13., b * 60.)) * .4;
+    float grain = .5 + .5 * ring * .55 + .45 * (fiber - .5);
+    vec3 oak = mix(vec3(.052, .030, .018), vec3(.215, .135, .078), grain);
+    float check = smoothstep(.60, .74, noise(vec2(a * 2.2, b * 26. + 5.))) * smoothstep(.45, .70, noise(vec2(a * 12., b * 8.)));
+    oak *= 1. - .55 * check;
+    oak *= .82 + .30 * smoothstep(-.4, .4, b) ;
+    float sn = smoothstep(.50, .94, n.y) * smoothstep(.42, .82, noise(p * 11.) + .22 + .30 * uFrost);
+    vec3 snowC = mix(vec3(.58, .70, .87), vec3(.93, .96, 1.), noise(p * 20.));
+    vec3 col = mix(oak, snowC, sn * .90);
+    float fr = smoothstep(.54, .88, noise(p * 7. + 13.)) * uFrost * smoothstep(-.1, .55, n.y + .4 * sn);
+    col = mix(col, vec3(.62, .79, .95), fr * .40);
+    m.color = col; m.rough = mix(.60, .72, sn); m.wet = .04 * (1. - sn); m.thin = .04;
+    m.n = bump(n, p, .035, .24 * (1. - sn) + .10 * sn);
+    m.emit = COLD * (fr * .10 + sn * .03);
+  } else if (id == STONE) {
+    vec2 cr = p.xy - vec2(0., 3.22); float rr = length(cr);
+    vec3 st = mix(vec3(.20, .21, .235), vec3(.44, .43, .41), noise(p * 6.) * .6 + noise(p * 20.) * .4);
+    st *= .78 + .30 * noise(p * 44.);
+    if (p.z < -3.02 && rr > 1.44 && rr < 2.05) {                                   // carved rosette ring
+      float aa = atan(cr.y, cr.x) + 6.28318 / 32.;
+      float seg = fract(aa / (6.28318 / 16.)) - .5;
+      float rib = smoothstep(.34, .48, abs(seg));
+      st *= mix(1.10, .58, rib);
+      float bossRow = smoothstep(.16, .04, abs(rr - 1.72)) * smoothstep(.26, .40, abs(fract(aa / (6.28318 / 16.)) - .5) * 2.);
+      st *= 1. + .22 * bossRow;
+    }
+    st = mix(st, st * .55, smoothstep(.42, .5, noise(p * 3.1 + 7.)) * smoothstep(.5, .42, noise(p * 8.7 + 2.)) * .8);   // cracks
+    float sn = smoothstep(.42, .90, n.y) * smoothstep(.40, .80, noise(p * 8. + 2.) + .26 + .30 * uFrost);
+    vec3 snowC = mix(vec3(.58, .70, .87), vec3(.93, .96, 1.), noise(p * 20.));
+    vec3 col = mix(st, snowC, sn * .92);
+    float fr = smoothstep(.50, .86, noise(p * 6.5 + 11.)) * uFrost * smoothstep(-.15, .5, n.y + .4 * sn);
+    col = mix(col, vec3(.62, .79, .95), fr * .50);
+    m.color = col; m.rough = mix(.68, .74, sn); m.wet = .04; m.thin = .04;
+    m.n = bump(n, p, .05, .22);
+    m.emit = COLD * (fr * .12 + sn * .03);
+  } else if (id == SNOW) {
+    vec3 sc = mix(vec3(.52, .65, .85), vec3(.94, .97, 1.), .5 + .5 * noise(p * 6.));
+    sc *= .90 + .14 * noise(p * 22.);
+    vec3 cell = floor(p * 240.);
+    float sp = step(.986, hash(vec2(cell.x + cell.y * 57., cell.z + cell.y * 13.))) * smoothstep(.25, .8, n.y);
+    m.color = sc; m.rough = .72; m.wet = .05; m.thin = .22;
+    m.n = bump(n, p, .05, .12);
+    m.emit = sc * .055 + vec3(.92, .96, 1.) * sp * (.30 + .55 * uFrost) + COLD * .07;
+  } else if (id == ICE) {
+    vec3 col = mix(vec3(.55, .73, .92), vec3(.92, .97, 1.), smoothstep(.35, .85, n.y * .5 + .5 + .25 * noise(p * 30.)));
+    float gl = smoothstep(.72, .95, noise(p * 60. + 3.));
+    m.color = col; m.rough = .05; m.wet = .36; m.thin = .80;
+    m.emit = COLD * .22 + DAWN * .20 * uDawn + vec3(.85, .93, 1.) * gl * .18 + WARM * uGlow * .04;
+  } else if (id == PROP) {
+    // books
+    if (p.x < -1.12 && p.z > -1.45 && p.z < -.65 && p.y < .22) {
+      mat3 br = turned(.35, 0., 0.);
+      vec3 b1 = (p - vec3(-1.42, .045, -1.05)) * br;
+      if (p.y > .085) { br = turned(.55, 0., 0.); b1 = (p - vec3(-1.39, .110, -1.02)) * br; }
+      float top = p.y > .085 ? 1. : 0.;
+      vec3 cover = top > .5 ? vec3(.045, .115, .085) : vec3(.24, .045, .040);
+      cover *= .80 + .36 * noise(p * 34.);
+      float page = max(smoothstep(.122, .134, abs(b1.x)), smoothstep(.170, .185, abs(b1.z)));
+      vec3 pages = vec3(.80, .74, .58) * (.80 + .26 * noise(vec2(b1.x * 9., (b1.y + b1.z) * 130.)));
+      m.color = mix(cover, pages, page);
+      float gilt = smoothstep(.012, .003, abs(abs(b1.x) - .095) * step(abs(b1.z), .16) + abs(b1.y) * 2.) + smoothstep(.014, .004, abs(abs(b1.z) - .155) * step(abs(b1.x), .11));
+      m.color = mix(m.color, vec3(.72, .52, .20), clamp(gilt, 0., 1.) * (1. - page) * .8);
+      m.rough = .55; m.wet = .04; m.thin = .06;
+    } else if (p.x < -.55 && p.z < -1.3) {
+      // spare cog lying flat, half snowed in
+      vec3 cq = p - vec3(-.98, .045, -1.62); float r = length(cq.xz), a = atan(cq.z, cq.x);
+      float groove = .5 + .5 * sin(r * 190.);
+      vec3 brass = mix(vec3(.24, .13, .045), vec3(.70, .46, .16), smoothstep(.15, .88, noise(cq * 8.) * .55 + groove * .15 + noise(vec2(a * 3., r * 30.)) * .3));
+      float fr = smoothstep(.42, .80, noise(cq * 9. + 3.) + .18 * uFrost) * uFrost;
+      m.color = mix(brass, vec3(.66, .83, .97), fr * .70); m.rough = .30; m.wet = .06; m.thin = .06;
+      m.emit = COLD * fr * .40;
+    } else {
+      // little oil can
+      vec3 oq = p - vec3(1.38, .085, -.80);
+      vec3 tin = mix(vec3(.30, .25, .17), vec3(.72, .58, .32), noise(p * 26.));
+      float label = smoothstep(.03, .015, abs(oq.y + .01)) * smoothstep(.076, .068, length(oq.xz));
+      vec3 col = mix(tin, vec3(.55, .12, .06), label * .8);
+      col = mix(col, vec3(.20, .10, .04), smoothstep(.55, .85, noise(p * 40. + 2.)) * .5);
+      m.color = col; m.rough = .34; m.wet = .08;
+    }
+  } else if (id == LAMP) {
+    bool low = p.y < .55;
+    vec3 c = low ? vec3(-1.62, .135, -2.42) : (p.x < 0. ? vec3(-1.28, 3.50, -2.70) : vec3(1.28, 3.50, -2.70));
+    float fk = .84 + .10 * sin(uTime * 9.7 + c.x * 2.) + .06 * sin(uTime * 23.1 + 1.7) + .04 * sin(uTime * 41.);
+    vec3 fc = c + vec3(.010 * sin(uTime * 12. + c.x), .012 * sin(uTime * 7.3) - .01, 0.);
+    float d2 = dot((p - fc) / (low ? vec3(.075, .11, .075) : vec3(.10, .14, .10)), (p - fc) / (low ? vec3(.075, .11, .075) : vec3(.10, .14, .10)));
+    float core = exp(-d2 * 2.6);
+    vec3 col = mix(vec3(.95, .38, .08), vec3(1., .86, .56), core);
+    m.color = vec3(.35, .18, .06); m.rough = .07; m.wet = .12; m.thin = .75;
+    m.emit = col * (1.8 + 4.6 * core) * fk;
   }
   return m;
 }
 
+
 // Cold night air over the town, warming a little from its windows, and turning gold at dawn.
 vec3 sky(vec3 d) {
-  vec3 nite = mix(vec3(.030, .062, .13), vec3(.012, .022, .055), smoothstep(-.4, .9, d.y));
-  float tw = max(dot(d, normalize(vec3(0., .10, -1.))), 0.);
-  nite += WARM2 * uTownAmb * .015 * pow(tw, 10.);
-  vec3 sd = normalize(vec3(-.58, .40, .70));
-  float sa = max(dot(d, sd), 0.);
-  vec3 day = mix(vec3(.52, .29, .17), vec3(.10, .19, .36), smoothstep(.0, .8, d.y));
-  day += DAWN * (.32 * pow(sa, 6.) + 2.2 * pow(sa, 80.));
+  vec3 nite = mix(vec3(.075, .115, .190), vec3(.010, .020, .050), smoothstep(-.35, .85, d.y));
+  float moon = max(dot(d, normalize(vec3(-.44, .42, -.79))), 0.);
+  nite += vec3(.36, .50, .72) * (pow(moon, 16.) * .28 + pow(moon, 90.) * .9);
+  vec3 day = mix(vec3(.86, .50, .28), vec3(.14, .24, .46), smoothstep(-.05, .75, d.y));
+  float sun = max(dot(d, normalize(vec3(-.58, .30, .75))), 0.);
+  day += DAWN * (pow(sun, 6.) * .45 + pow(sun, 60.) * 1.4);
   return mix(nite, day, uDawn);
 }
 
-// Dust in the clock tower: warm near the key, cold and blue away from it, gold in the dawn.
+// Snow in the air of the belfry, soft flakes and a few warm dust motes.
 vec3 sparks(vec3 o, vec3 d, float t) {
   vec3 s = vec3(0);
-  for (int i = 0; i < 18; i++) {
-    vec3 h = vec3(hash(vec2(i, 1)), hash(vec2(i, 2)), hash(vec2(i, 3)));
-    vec3 c = vec3(-1.7, .15, -1.0) + vec3(3.4, 2.6, 2.4) * fract(h + uTime * vec3(.004, .005, .003) * (h.zxy + .3)) + .04 * sin(uTime * .8 + h * 40.);
+  for (int i = 0; i < 26; i++) {
+    float fi = float(i);
+    vec3 h = vec3(hash(vec2(fi, 1.7)), hash(vec2(fi, 2.9)), hash(vec2(fi, 4.1)));
+    vec3 box0 = vec3(-3.1, -.4, -4.2), boxS = vec3(6.2, 6.6, 8.6);
+    vec3 c = box0 + boxS * fract(h * vec3(1.3, 2.1, 1.7) + uTime * vec3(.016, .036 + .022 * h.z, .006));
+    c.x += .22 * sin(uTime * (.5 + .5 * h.y) + h.z * 20. + c.y * 1.4);
+    c.z += .10 * cos(uTime * .4 + h.x * 15.);
     vec3 v = c - o; float k = dot(v, d), q = length(v - d * k);
-    if (k > .1 && k < t) {
-      float prox = 1. / (length(c - uKeyPos) * length(c - uKeyPos) + .30);
-      s += (WARM * (uGlow * 1.15 * prox) + COLD * .26 + DAWN * (uDawn * .55)) * exp(-q * q / (.00030 + .00048 * h.x));
+    if (k > .15 && k < t) {
+      float rad = .0055 + .0090 * h.x;
+      float fk = exp(-q * q / (rad * rad * 2.2));
+      float kp = 1. / (dot(c - uLight, c - uLight) + .55);
+      vec3 lit = vec3(.62, .74, .95) * .34 + WARM * (.9 * uGlow * kp) + DAWN * (.30 * uDawn);
+      s += lit * fk * (.30 + .35 * h.y);
+    }
+  }
+  // a few slow golden motes close to the key
+  for (int i = 0; i < 7; i++) {
+    float fi = float(i);
+    vec3 h = vec3(hash(vec2(fi, 11.3)), hash(vec2(fi, 13.7)), hash(vec2(fi, 17.1)));
+    vec3 c = vec3(-.6, .3, -.9) + vec3(1.3, 1.5, 1.5) * fract(h + uTime * vec3(.010, .014, .007) + .04 * sin(uTime * .7 + h * 30.));
+    vec3 v = c - o; float k = dot(v, d), q = length(v - d * k);
+    if (k > .2 && k < t) {
+      float kp = 1. / (dot(c - uLight, c - uLight) + .18);
+      s += (WARM * (uGlow * kp * 1.15) + DAWN * uDawn * .25) * exp(-q * q / .00022);
     }
   }
   return s;
