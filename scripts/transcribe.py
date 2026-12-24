@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """transcribe.py AUDIO [OUT_PREFIX] -> OUT_PREFIX.words.json + OUT_PREFIX.transcript.txt
 Uses faster-whisper with word timestamps. Default OUT_PREFIX = voice (so voice.words.json)."""
-import json, sys, os
+import json, subprocess, sys, os
+import numpy as np
 from faster_whisper import WhisperModel
 
 audio = sys.argv[1] if len(sys.argv) > 1 else "voice.wav"
 prefix = sys.argv[2] if len(sys.argv) > 2 else "voice"
 model_name = os.environ.get("WHISPER_MODEL", "small.en")
+# Decode with ffmpeg to 16 kHz mono float32 and pass the array directly (avoids PyAV version issues).
+raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", audio, "-f", "f32le", "-ac", "1", "-ar", "16000", "-"])
+audio_data = np.frombuffer(raw, dtype=np.float32)
 model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4)
-segments, info = model.transcribe(audio, language="en", word_timestamps=True, beam_size=5, vad_filter=False)
+segments, info = model.transcribe(audio_data, language="en", word_timestamps=True, beam_size=5, vad_filter=False)
 words, lines = [], []
 for seg in segments:
     text = seg.text.strip()
