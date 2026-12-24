@@ -391,8 +391,8 @@ vec3 sky(vec3 d) {
   nite += WARM2 * uTownAmb * .015 * pow(tw, 10.);
   vec3 sd = normalize(vec3(-.58, .40, .70));
   float sa = max(dot(d, sd), 0.);
-  vec3 day = mix(vec3(.95, .55, .30), vec3(.22, .36, .62), smoothstep(.0, .8, d.y));
-  day += DAWN * (1.1 * pow(sa, 6.) + 4.5 * pow(sa, 80.));
+  vec3 day = mix(vec3(.52, .29, .17), vec3(.10, .19, .36), smoothstep(.0, .8, d.y));
+  day += DAWN * (.32 * pow(sa, 6.) + 2.2 * pow(sa, 80.));
   return mix(nite, day, uDawn);
 }
 

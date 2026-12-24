@@ -74,12 +74,12 @@ void main() {
       sum += k * m.color * COLD * (mf * .62 * mseen + .16 + .12 * max(dot(n, vec3(0, 1, 0)), 0.)) * (.92 + .08 * uDawn);
       vec3 townDir = normalize(vec3(0., .30, -1.));
       float tw = max(dot(n, -townDir), 0.) * .7 + .3;
-      sum += k * m.color * WARM2 * uTownAmb * (.08 * tw + .025);
+      sum += k * m.color * WARM2 * uTownAmb * (.06 * tw + .02) * (1. - .5 * uDawn);
       if (uDawn > .001) {
         vec3 sd = normalize(vec3(-.58, .40, .70));
         float df = max(dot(n, sd), 0.);
         float dseen = df > 0. ? shadow(p + n * .015, p + n * .015 + sd * 7.) : 0.;
-        sum += k * m.color * DAWN * uDawn * (df * 1.55 * (.65 + .35 * dseen) + .10);
+        sum += k * m.color * DAWN * uDawn * (df * .82 * (.68 + .32 * dseen) + .04);
       }
     }
 
@@ -92,7 +92,7 @@ void main() {
     o = p + n * .006;
   }
   // the sun is just outside the frame, at the left, and its light fills the dust
-  if (uDawn > .001) { vec3 sp = normalize(vec3(-3.3, 2.5, 3.4) - uCam); float sk = max(dot(viewD, sp), 0.); sum += DAWN * uDawn * (pow(sk, 7.) * .20 + pow(sk, 40.) * .55); }
+  if (uDawn > .001) { vec3 sp = normalize(vec3(-3.3, 2.5, 3.4) - uCam); float sk = max(dot(viewD, sp), 0.); sum += DAWN * uDawn * (pow(sk, 7.) * .12 + pow(sk, 40.) * .38); }
   result = vec4(min(sum * uExpose, vec3(40.)), 1);
 }
 </script>
