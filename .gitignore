@@ -1,0 +1,8 @@
+stills/
+frames/
+preview/
+*.mp4
+*.tmp
+__pycache__/
+.pytest_cache/
+voice_raw.*

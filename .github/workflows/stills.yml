@@ -1,0 +1,61 @@
+name: Render stills
+
+on:
+  workflow_dispatch:
+    inputs:
+      width:
+        description: "Frame width"
+        default: "360"
+      height:
+        description: "Frame height"
+        default: "640"
+      samples:
+        description: "Samples per frame"
+        default: "8"
+      frames:
+        description: "Comma-separated frame numbers (24 fps)"
+        required: true
+        default: "0,24,48"
+      sheet_cols:
+        description: "Columns on the contact sheet"
+        default: "4"
+      out_name:
+        description: "Artifact / contact sheet name"
+        default: "sheet"
+      motion:
+        description: "Also write motion.json (for a single frame / whole first count)"
+        type: boolean
+        default: false
+
+jobs:
+  stills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install tools
+        run: pip install -r requirements.txt
+      - name: Render stills
+        env:
+          PW_MODE: auto
+        run: |
+          set -euo pipefail
+          mkdir -p stills
+          EXTRA=""
+          if [ "${{ inputs.motion }}" = "true" ]; then EXTRA="--motion motion.json"; fi
+          python scripts/render.py index.html stills "${{ inputs.width }}" "${{ inputs.height }}" "${{ inputs.samples }}" "${{ inputs.frames }}" --cpu $EXTRA
+          python scripts/sheet.py stills "${{ inputs.out_name }}.jpg" "${{ inputs.sheet_cols }}"
+          if [ -f motion.json ]; then python scripts/check_feet.py motion.json || true; python scripts/check_camera.py motion.json || true; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.out_name }}
+          path: |
+            ${{ inputs.out_name }}.jpg
+            stills/
+            motion.json
+          if-no-files-found: error
+          retention-days: 14
