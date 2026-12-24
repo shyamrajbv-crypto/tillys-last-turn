@@ -39,15 +39,19 @@ jobs:
           cache: pip
       - name: Install tools
         run: pip install -r requirements.txt
-      - name: Render stills
+      - name: Render stills (Mesa llvmpipe under Xvfb)
         env:
-          PW_MODE: auto
+          PW_MODE: chrome
+          PW_CPU_ARGS: "--use-gl=angle --use-angle=gl --ignore-gpu-blocklist --enable-webgl --disable-gpu-watchdog"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          LP_NUM_THREADS: "4"
         run: |
           set -euo pipefail
           mkdir -p stills
           EXTRA=""
           if [ "${{ inputs.motion }}" = "true" ]; then EXTRA="--motion motion.json"; fi
-          python scripts/render.py index.html stills "${{ inputs.width }}" "${{ inputs.height }}" "${{ inputs.samples }}" "${{ inputs.frames }}" --cpu $EXTRA
+          xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html stills "${{ inputs.width }}" "${{ inputs.height }}" "${{ inputs.samples }}" "${{ inputs.frames }}" --cpu $EXTRA
           python scripts/sheet.py stills "${{ inputs.out_name }}.jpg" "${{ inputs.sheet_cols }}"
           if [ -f motion.json ]; then python scripts/check_feet.py motion.json || true; python scripts/check_camera.py motion.json || true; fi
       - uses: actions/upload-artifact@v4

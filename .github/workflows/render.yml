@@ -64,10 +64,13 @@ jobs:
           cache: pip
       - name: Install tools
         run: pip install -r requirements.txt
-      - name: Render shard
+      - name: Render shard (Mesa llvmpipe under Xvfb)
         env:
-          PW_MODE: auto
-          PW_EXTRA_ARGS: ""
+          PW_MODE: chrome
+          PW_CPU_ARGS: "--use-gl=angle --use-angle=gl --ignore-gpu-blocklist --enable-webgl --disable-gpu-watchdog"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          LP_NUM_THREADS: "4"
         run: |
           set -euo pipefail
           LIST="${{ inputs.frame_list }}"
@@ -76,7 +79,7 @@ jobs:
           fi
           echo "Shard ${{ matrix.shard }}: $LIST"
           if [ -n "$LIST" ]; then
-            python scripts/render.py index.html frames "${{ inputs.width }}" "${{ inputs.height }}" "${{ inputs.samples }}" "$LIST" --cpu
+            xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html frames "${{ inputs.width }}" "${{ inputs.height }}" "${{ inputs.samples }}" "$LIST" --cpu
           fi
       - uses: actions/upload-artifact@v4
         with:
