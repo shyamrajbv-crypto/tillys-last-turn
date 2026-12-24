@@ -30,7 +30,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           LP_NUM_THREADS: "4"
         run: |
-          rm -rf outA; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outA 360 640 4 0 --cpu
+          rm -rf outA; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outA 360 640 4 0,1 --cpu
       - name: B xvfb angle=vulkan lavapipe 360x640 4spp
         continue-on-error: true
         timeout-minutes: 4
@@ -41,7 +41,7 @@ jobs:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
           LP_NUM_THREADS: "4"
         run: |
-          rm -rf outB; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outB 360 640 4 0 --cpu
+          rm -rf outB; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outB 360 640 4 0,1 --cpu
       - name: C xvfb default gpu 360x640 4spp
         continue-on-error: true
         timeout-minutes: 4
@@ -53,7 +53,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           LP_NUM_THREADS: "4"
         run: |
-          rm -rf outC; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outC 360 640 4 0 --cpu
+          rm -rf outC; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outC 360 640 4 0,1 --cpu
       - name: D headless angle=gl 360x640 4spp
         continue-on-error: true
         timeout-minutes: 4
@@ -65,4 +65,4 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           LP_NUM_THREADS: "4"
         run: |
-          rm -rf outD; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outD 360 640 4 0 --cpu
+          rm -rf outD; timeout 200s xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html outD 360 640 4 0,1 --cpu
