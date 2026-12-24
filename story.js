@@ -103,7 +103,7 @@ export function start(ground, words) {
   const hRoll = t => .04 * walked.sway(t - .08) + mix(t, [
     [0, 0], [3.9, 0], [21.8, 0], [22.5, .06], [27.2, -.08], [30.25, 0], [42.8, .12], [49.9, .12], [50.5, 0], [length, 0]
   ]);
-  const headPos = t => plus(bodyPos(t), times(bodyMat(t), [0, 1.09, .035]));
+  const headPos = t => plus(bodyPos(t), times(bodyMat(t), [0, 1.01, .035]));
   const headMat = t => turned(yaw(t) + hOff(t), hPitch(t), hRoll(t));
 
   // 4. FACE: open, sad, happy, bright, plus a slow blink
@@ -162,9 +162,9 @@ export function start(ground, words) {
   const snapFlag = t => ease(t, SNAP_T - .01, SNAP_T + .03);
 
   // 6. THE KEY: in her back -> pulled out and held in front -> into the hub -> one, two, three turns.
-  const keyBackPos = t => bodyPt(t, [0, .70, -.385]);
+  const keyBackPos = t => bodyPt(t, [0, .70, -.312]);
   const keyBackEuler = t => [yaw(t), lean(t), roll(t)];
-  const keyPulledPos = t => plus(bodyPt(t, [0, .70, -.385]), times(bodyMat(t), [-.34, .05, -.18]));
+  const keyPulledPos = t => plus(bodyPt(t, [0, .70, -.312]), times(bodyMat(t), [-.34, .05, -.18]));
   const keyPulledEuler = t => [yaw(t) + .55, -.15, .85];
   const keyHeldPos = t => bodyPt(t, [0, 1.07 + .012 * Math.sin(t * 3.), .50]);
   const keyHeldEuler = t => [yaw(t) * .55 + .18, -.50, .45];
