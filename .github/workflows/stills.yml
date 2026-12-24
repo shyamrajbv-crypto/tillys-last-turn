@@ -26,6 +26,9 @@ on:
         description: "Also write motion.json (for a single frame / whole first count)"
         type: boolean
         default: false
+      page:
+        description: "Page to render (index.html, or index_nokey.html for the light-off check)"
+        default: "index.html"
 
 jobs:
   stills:
@@ -51,7 +54,7 @@ jobs:
           mkdir -p stills
           EXTRA=""
           if [ "${{ inputs.motion }}" = "true" ]; then EXTRA="--motion motion.json"; fi
-          xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py index.html stills "${{ inputs.width }}" "${{ inputs.height }}" "${{ inputs.samples }}" "${{ inputs.frames }}" --cpu $EXTRA
+          xvfb-run -a -s "-screen 0 1280x1920x24" python scripts/render.py "${{ inputs.page }}" stills "${{ inputs.width }}" "${{ inputs.height }}" "${{ inputs.samples }}" "${{ inputs.frames }}" --cpu $EXTRA
           python scripts/sheet.py stills "${{ inputs.out_name }}.jpg" "${{ inputs.sheet_cols }}"
           if [ -f motion.json ]; then python scripts/check_feet.py motion.json || true; python scripts/check_camera.py motion.json || true; fi
       - uses: actions/upload-artifact@v4
