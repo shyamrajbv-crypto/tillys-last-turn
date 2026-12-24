@@ -27,7 +27,7 @@ const vec3 WARM = vec3(1., .52, .19), WARM2 = vec3(1., .76, .46), COLD = vec3(.1
 const float STAGE = 1., TOWN = 2., CLOCK = 3., RIM = 4., HAND = 5., GEAR = 6., BODY = 7., HEAD = 8., EARIN = 9.,
             EYE = 10., NOSE = 11., SCARF = 12., FOOT = 13., TAIL = 14., KEY = 15., CRANK = 16., ARM = 17.,
             BROKEN = 18., HUB = 19., LEG = 20., IRON = 21., WOOD = 22., STONE = 23., SNOW = 24., ICE = 25.,
-            PROP = 26., LAMP = 27.;
+            PROP = 26., LAMP = 27., BROW = 28.;
 const vec3 CLKP = vec3(0., 3.22, -3.08);
 const vec3 GEAR_A = vec3(-1.04, 1.42, -1.72), GEAR_B = vec3(1.06, 2.12, -2.04);
 const float TOWNZ = -8.8;
@@ -49,6 +49,7 @@ float smax(float a, float b, float k) { return -smin(-a, -b, k); }
 float ball(vec3 p, vec3 r) { float k = length(p / r); return k * (k - 1.) / length(p / (r * r)); }
 float box(vec3 p, vec3 b, float r) { vec3 q = abs(p) - b + r; return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.) - r; }
 float stick(vec3 p, vec3 a, vec3 b, float ra, float rb) { vec3 q = p - a, d = b - a; float s = clamp(dot(q, d) / dot(d, d), 0., 1.); return length(q - d * s) - mix(ra, rb, s); }
+float headZ(float x, float y) { return .272 * sqrt(max(0., 1. - (x / .288) * (x / .288) - (y / .278) * (y / .278))) + .006; }
 void add(inout vec2 r, float d, float id) { if (d < r.x) r = vec2(d, id); }
 vec2 turn2(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x + s * p.y, c * p.y - s * p.x); }
 mat3 turned(float turn, float lean, float roll) {
@@ -157,16 +158,21 @@ void tilly(vec3 p, inout vec2 r) {
     add(r, boot * .86, FOOT);
     add(r, ball(f - vec3(0., .152, -.050), vec3(.096, .034, .098)) * .88, FOOT);
   }
-  // arms: puffed sleeve from the shoulder, fur cuff, mitten paw with a thumb
+  // arms: puffed sleeve from the shoulder, fur cuff, soft paw with three finger lobes and a thumb
   for (int i = 0; i < 2; i++) {
     vec3 sh = i == 0 ? uShoulderL : uShoulderR, hd = i == 0 ? uHandL : uHandR;
-    vec3 d = normalize(hd - sh);
-    float arm = smin(ball(p - (sh + d * .040), vec3(.112, .104, .108)), stick(p, sh + d * .035, hd - d * .055, .090, .066), .055);
+    vec3 d = normalize(hd - sh), side = normalize(cross(d, vec3(0., 1., 0.))), up2 = cross(side, d);
+    float arm = smin(ball(p - (sh + d * .040), vec3(.112, .104, .108)), stick(p, sh + d * .035, hd - d * .058, .090, .064), .055);
     add(r, arm * .88, ARM);
-    add(r, ball(p - (hd - d * .078), vec3(.082, .078, .082)) * .88, ARM);
-    vec3 side = normalize(cross(d, vec3(0., 1., 0.)));
-    add(r, ball(p - (hd - side * (i == 0 ? .040 : -.040) - d * .010), vec3(.042, .046, .042)) * .86, ARM);
-    add(r, ball(p - hd, vec3(.080, .074, .076)) * .88, ARM);
+    add(r, ball(p - (hd - d * .074), vec3(.078, .074, .078)) * .88, ARM);
+    float paw = ball(p - hd, vec3(.066, .062, .064));
+    for (int k = 0; k < 3; k++) {
+      float kk = float(k) - 1.;
+      paw = smin(paw, stick(p, hd + d * .020 + side * (kk * .028), hd + d * .062 + side * (kk * .040) * (1. - .10 * abs(kk)) - up2 * .006, .024, .018), .016);
+    }
+    float ts = i == 0 ? 1. : -1.;
+    paw = smin(paw, stick(p, hd + side * ts * .046 - d * .010, hd + side * ts * .078 + d * .018 - up2 * .004, .027, .019), .018);
+    add(r, paw * .88, ARM);
   }
   // head: round skull, white muzzle, fluffy cheeks, ears, eyes, little nose, eyebrows and whiskers
   vec3 q = (p - uHeadPos) * uHead;
@@ -179,13 +185,13 @@ void tilly(vec3 p, inout vec2 r) {
     // cheek fur tufts, a crown tuft and inner-ear fluff
     for (int i = 0; i < 3; i++) {
       float k = float(i) - 1., s = i == 0 ? 1. : 1.;
-      vec3 ca = vec3(.246, -.070 + k * .050, .095 + .015 * k), cb = vec3(.350 + .020 * abs(k), -.060 + k * .105, .050 + .030 * k);
-      add(r, stick(q, ca, cb, .040, .006) * .9, HEAD);
-      vec3 ca2 = vec3(-.246, -.070 + k * .050, .095 + .015 * k), cb2 = vec3(-.350 - .020 * abs(k), -.060 + k * .105, .050 + .030 * k);
-      add(r, stick(q, ca2, cb2, .040, .006) * .9, HEAD);
+      vec3 ca = vec3(.236, -.056 + k * .046, .104 + .012 * k), cb = vec3(.326 + .014 * abs(k), -.046 + k * .090 - .012 * abs(k), .066 + .020 * k);
+      add(r, stick(q, ca, cb, .050, .024) * .92, HEAD);
+      vec3 ca2 = vec3(-.236, -.056 + k * .046, .104 + .012 * k), cb2 = vec3(-.326 - .014 * abs(k), -.046 + k * .090 - .012 * abs(k), .066 + .020 * k);
+      add(r, stick(q, ca2, cb2, .050, .024) * .92, HEAD);
     }
-    add(r, stick(q, vec3(.010, .262, .020), vec3(.055, .338, .005), .034, .006) * .9, HEAD);
-    add(r, stick(q, vec3(-.025, .262, .010), vec3(-.075, .326, -.010), .030, .006) * .9, HEAD);
+    add(r, stick(q, vec3(.010, .258, .022), vec3(.050, .332, .008), .036, .015) * .92, HEAD);
+    add(r, stick(q, vec3(-.026, .258, .014), vec3(-.070, .322, -.004), .032, .015) * .92, HEAD);
     for (int i = 0; i < 2; i++) {
       float s = float(i) * 2. - 1.;
       add(r, ball(q - vec3(s * .228, .290, -.040), vec3(.126, .180, .052)) * .86, HEAD);
@@ -193,12 +199,16 @@ void tilly(vec3 p, inout vec2 r) {
       add(r, stick(q, vec3(s * .195, .230, .030), vec3(s * .170, .300, .052), .032, .006) * .9, HEAD);
       add(r, stick(q, vec3(s * .250, .225, .028), vec3(s * .290, .300, .045), .030, .006) * .9, HEAD);
       float op = clamp(uFace.x, 0., 1.15), shut = 1. - smoothstep(0., .58, op), wide = clamp((op - 1.) * 2.5, 0., 1.);
-      vec3 le = q - vec3(s * .124, .066, .226), er = vec3(.050, max(.011, .054 * op), .040), lr = vec3(.057, .059, .047);
+      vec3 le = q - vec3(s * .125, .064, .226), er = vec3(.053, max(.011, .057 * op), .044), lr = vec3(.061, .063, .050);
       add(r, ball(le, er) * .84, EYE);
-      float hU = mix(.30 - .34 * uFace.y + .16 * wide, -.55, shut), hL = mix(-.80 + .36 * clamp(uFace.z, 0., 1.), .55, shut);
+      float hU = mix(.44 - .10 * uFace.y + .12 * wide + .05 * uFace.z, -.58, shut), hL = mix(-.86 + .42 * clamp(uFace.z, 0., 1.) - .10 * uFace.y, .58, shut);
       add(r, max(ball(le, lr), hU * lr.y - le.y) * .88, HEAD);
       add(r, max(ball(le, lr), le.y - hL * lr.y) * .88, HEAD);
-      add(r, stick(q, vec3(s * .080, .150 - .020 * uFace.y + .008 * uFace.z, .236), vec3(s * .178, .172 + .012 * uFace.z - .008 * uFace.y, .194), .0125, .0055) * .9, HEAD);
+      // arched brows riding the forehead: the inner ends lift when she is sad, the arch lifts when she smiles
+      float bx0 = .058, by0 = .152 + .030 * uFace.y - .010 * uFace.z, bx1 = .126, by1 = .180 + .010 * uFace.z - .004 * uFace.y,
+            bx2 = .186, by2 = .148 - .020 * uFace.y + .012 * uFace.z;
+      vec3 B0 = vec3(s * bx0, by0, headZ(bx0, by0)), B1 = vec3(s * bx1, by1, headZ(bx1, by1)), B2 = vec3(s * bx2, by2, headZ(bx2, by2));
+      add(r, min(stick(q, B0, B1, .0105, .0095), stick(q, B1, B2, .0095, .0050)) * .9, BROW);
       vec3 tb = q - vec3(s * .0105, -.139, .373);
       add(r, box(tb, vec3(.0085, .015, .0075), .004) * .9, HEAD);
     }
@@ -867,12 +877,17 @@ Mat material(vec3 p, vec3 n, float id) {
     float pring = smoothstep(.152, .143, sock) * (1. - smoothstep(.133, .127, sock)) * backm;
     col = mix(col, vec3(.66, .46, .16), pring);
     float hole = smoothstep(.080, .058, sock) * backm;
-    float ring = smoothstep(.032, .014, abs(sock - .100)) * backm;
+    float ring = smoothstep(.022, .008, abs(sock - .106)) * backm;
     col = mix(col, vec3(.010, .008, .012), hole);
     col = mix(col, vec3(.54, .36, .13), ring);
     m.color = col; m.rough = .62; m.wet = .025; m.thin = .20;
     m.n = furBump(n, q, vec3(38., 15., 38.), .035);
-    m.emit = WARM * ring * uHeart * (1.4 + 1.6 * uHeart) + WARM * hole * uHeart * .22 + WARM * pring * .03 * uGlow;
+    m.emit = WARM * ring * uHeart * (.55 + .95 * uHeart) + WARM * hole * uHeart * .10 + WARM * pring * .025 * uGlow;
+  } else if (id == BROW) {
+    vec3 q = (p - uHeadPos) * uHead;
+    float g = noise(vec2(q.x * 70., q.y * 24.)) * .6 + noise(q * 40.) * .4;
+    m.color = mix(vec3(.19, .082, .036), vec3(.43, .21, .095), g); m.rough = .60; m.thin = .30;
+    m.n = furBump(n, q, vec3(46., 22., 46.), .04);
   } else if (id == HEAD) {
     vec3 q = (p - uHeadPos) * uHead; float ang = atan(q.x, q.z);
     float strand = noise(vec2(ang * 36., q.y * 22.)) * .55 + noise(vec2(q.x * 84., q.y * 26.)) * .45;
@@ -890,13 +905,10 @@ Mat material(vec3 p, vec3 n, float id) {
     float blush = smoothstep(.12, .03, length(q.xy - vec2(sign(q.x) * .19, -.045))) * smoothstep(.14, .22, q.z);
     col = mix(col, vec3(.82, .40, .33), blush * (.10 + .40 * clamp(uFace.z, 0., 1.)));
     // dark lash line hugging the eye
-    vec3 lq = q - vec3(sign(q.x) * .124, .066, .226);
-    float lr = length(lq / vec3(.052, .056, .044));
+    vec3 lq = q - vec3(sign(q.x) * .125, .064, .228);
+    float lr = length(lq / vec3(.059, .061, .048));
     float lash = smoothstep(.11, .0, abs(lr - 1.02)) * smoothstep(.20, .26, q.z) * smoothstep(.30, .24, q.z);
     col = mix(col, vec3(.11, .055, .030), lash * .55);
-    // brow highlight above the eyes
-    float browL = smoothstep(.055, .015, length((q - vec3(sign(q.x) * .130, .168, .206)) / vec3(.085, .030, .050)));
-    col = mix(col, vec3(.46, .29, .16), browL * .35 * (1. - earR));
     // mouth: a soft dark curve that smiles or turns down with her face
     float my = -.140 + (1.5 * clamp(uFace.z, 0., 1.) - 1.1 * uFace.y) * q.x * q.x + .008 * clamp(uFace.z - .3, 0., 1.) * smoothstep(.07, .02, abs(q.x));
     float mw = smoothstep(.15, .06, abs(q.x));
@@ -920,7 +932,7 @@ Mat material(vec3 p, vec3 n, float id) {
     m.n = furBump(n, q, vec3(60., 60., 60.), .03);
   } else if (id == EYE) {
     vec3 q = (p - uHeadPos) * uHead; float s = sign(q.x);
-    vec3 ec = vec3(s * .124, .066, .226), er = vec3(.050, max(.011, .054 * clamp(uFace.x, 0., 1.15)), .040);
+    vec3 ec = vec3(s * .125, .064, .226), er = vec3(.053, max(.011, .057 * clamp(uFace.x, 0., 1.15)), .044);
     vec3 v = normalize((q - ec) / er);
     vec2 g = vec2(sin(uGaze.x), sin(uGaze.y) * .85);
     vec2 d = v.xy - g * .50; float rr = length(d);
@@ -1026,15 +1038,13 @@ Mat material(vec3 p, vec3 n, float id) {
     float hL = length(p - uHandL), hR = length(p - uHandR);
     float hd = min(hL, hR);
     vec3 sleeve = mix(vec3(.18, .085, .040), vec3(.33, .165, .078), noise(p * 14.)) * (.86 + .22 * noise(p * 70.));
-    float cuffM = smoothstep(.205, .165, hd) * smoothstep(.085, .125, hd);
-    float pawM = smoothstep(.132, .086, hd);
+    float cuffM = smoothstep(.190, .150, hd) * smoothstep(.085, .120, hd);
+    float pawM = smoothstep(.105, .068, hd);
     vec3 cfur = mix(vec3(.56, .40, .23), vec3(.86, .70, .48), noise(p * 40.));
-    vec3 paw = mix(vec3(.72, .56, .38), vec3(.95, .84, .65), noise(p * 55.));
-    vec3 col = mix(sleeve, cfur, cuffM * .92);
-    col = mix(col, paw, pawM * .95);
-    vec3 hp = hL < hR ? uHandL : uHandR;
-    float toe = smoothstep(.062, .025, hd);
-    col *= 1. - .22 * toe * pawM * smoothstep(.25, .55, noise(vec2(atan(p.y - hp.y, p.x - hp.x) * 6., p.z * 150.)));
+    vec3 paw = mix(vec3(.60, .44, .27), vec3(.88, .76, .58), noise(p * 55.));
+    paw = mix(paw, vec3(.48, .31, .17), smoothstep(.060, .022, hd) * .30);
+    vec3 col = mix(sleeve, cfur, cuffM * .86);
+    col = mix(col, paw, pawM);
     m.color = col; m.rough = .58; m.thin = .22;
     m.n = furBump(n, p, vec3(42., 42., 42.), .045);
   } else if (id == IRON) {
