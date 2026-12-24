@@ -177,7 +177,7 @@ vec3 bump(vec3 n, vec3 p, float size, float amount) {
   p /= size; float k = noise(p); vec3 g = vec3(noise(p + vec3(.1, 0, 0)), noise(p + vec3(0, .1, 0)), noise(p + vec3(0, 0, .1))) - k;
   return normalize(n - amount * 10. * (g - n * dot(g, n)));
 }
-vec3 lampColor() { return WARM * uGlow * 4.6; }
+vec3 lampColor() { return WARM * uGlow * 6.0; }
 
 Mat townMat(vec3 p, vec3 n) {
   Mat m = Mat(vec3(.05), .8, 0., 0., vec3(0), n);
@@ -384,9 +384,16 @@ Mat material(vec3 p, vec3 n, float id) {
   return m;
 }
 
-// Cold night air. The town plane hides most of it, but it colours the fog.
+// Cold night air over the town, warming a little from its windows, and turning gold at dawn.
 vec3 sky(vec3 d) {
-  return mix(vec3(.030, .062, .13), vec3(.012, .022, .055), smoothstep(-.4, .9, d.y));
+  vec3 nite = mix(vec3(.030, .062, .13), vec3(.012, .022, .055), smoothstep(-.4, .9, d.y));
+  float tw = max(dot(d, normalize(vec3(0., .10, -1.))), 0.);
+  nite += WARM2 * uTownAmb * (.10 + .55 * pow(tw, 8.));
+  vec3 sd = normalize(vec3(-.58, .40, .70));
+  float sa = max(dot(d, sd), 0.);
+  vec3 day = mix(vec3(.95, .55, .30), vec3(.22, .36, .62), smoothstep(.0, .8, d.y));
+  day += DAWN * (1.1 * pow(sa, 6.) + 4.5 * pow(sa, 80.));
+  return mix(nite, day, uDawn);
 }
 
 // Dust in the clock tower: warm near the key, cold and blue away from it, gold in the dawn.

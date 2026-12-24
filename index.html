@@ -17,61 +17,83 @@ int turn = 0; const float STEP[8] = float[](.7549, .5698, .6180, .4142, .7321, .
 float rnd() { turn++; return fract(hash(ivec3(gl_FragCoord.xy, turn * 97 + int(uFrame) * 13)) + uSample * STEP[turn & 7]); }
 
 vec2 march(vec3 o, vec3 d, float far, int steps) {
-  float t = .025;
-  for (int i = 0; i < steps && t < far; i++) { vec2 h = map(o + d * t); if (h.x < .0012 * (1. + t)) return vec2(t, h.y); t += h.x * .94; }
-  return vec2(far, 0.);
+  float t = .004; vec2 h;
+  for (int i = 0; i < steps && t < far; i++) { h = map(o + d * t); if (h.x < .0007 * (1. + t)) return vec2(t, h.y); t += h.x * .94; }
+  return vec2(min(t, far), t < far ? h.y : 0.);
 }
 float shadow(vec3 p, vec3 light) {
-  vec3 v = light - p; float far = length(v); v /= far; float t = .03, s = 1.;
-  for (int i = 0; i < 26 && t < far; i++) { float h = map(p + v * t).x; if (h < .002) return 0.; s = min(s, 11. * h / t); t += clamp(h, .022, .30); }
-  return clamp(s, 0., 1.);
+  vec3 d = light - p; float far = length(d); d /= far;
+  float t = .012;
+  for (int i = 0; i < 40 && t < far; i++) { float h = map(p + d * t).x; if (h < .001) return 0.; t += max(h, .006); }
+  return 1.;
 }
 vec3 normal(vec3 p, float t) {
-  vec3 n = vec3(0); float e = .0007 + .0008 * t;
+  vec3 n = vec3(0); float e = .0006 + .0007 * t;
   for (int i = 0; i < 4; i++) { vec3 k = .5773 * (2. * vec3((((i + 3) >> 1) & 1), ((i >> 1) & 1), (i & 1)) - 1.); n += k * map(p + k * e).x; }
   return normalize(n);
 }
+vec3 around(vec3 n) { float z = 1. - 2. * rnd(), a = 6.2832 * rnd(); return normalize(n * 1.001 + vec3(sqrt(1. - z * z) * vec2(cos(a), sin(a)), z)); }
 
 void main() {
-  if (uMap > 0.) { result = vec4(ground((gl_FragCoord.xy / 256. - .5) * uMap)); return; }
+  if (uMap > 0.) { result = vec4(ground((gl_FragCoord.xy / 256. - .5) * uMap)); return; }   // height of the ground, for story.js
   vec2 uv = (2. * (gl_FragCoord.xy + uShift) - uRes) / uRes.y;
-  vec3 f = normalize(uLook - uCam), r = normalize(cross(f, vec3(0, 1, 0))), u = cross(r, f), d0 = normalize(uv.x * r + uv.y * u + uLens * f);
-  vec3 sharp = uCam + d0 * uFocus / dot(d0, f); float a = 6.2832 * rnd(), q = uBlur * sqrt(rnd());
-  vec3 o = uCam + q * (cos(a) * r + sin(a) * u), d = normalize(sharp - o);
-  vec2 hit = march(o, d, 18., 100); float t = hit.x;
-  vec3 fogc = mix(vec3(.034, .062, .115), vec3(.90, .52, .29), uDawn);
-  vec3 col = fogc;
-  if (hit.y < .5) { col = sky(d); }
-  else {
-    vec3 p = o + d * t, n = normal(p, t); Mat m = material(p, n, hit.y); n = m.n;
-    col = m.emit;
-    // the key: the one warm light. Soft shadow, wrap light, a small wet highlight.
-    vec3 lp = uLight - p; float r2 = dot(lp, lp) + .05; vec3 ld = lp * inversesqrt(r2);
-    float nl = dot(n, ld), wrap = clamp((nl + .22) / 1.22, 0., 1.);
-    float seen = wrap > .001 ? shadow(p + n * .018, uLight) : 0.;
-    vec3 lc = lampColor() / r2;
-    col += m.color * lc * wrap * seen * .48;
-    vec3 hv = normalize(ld - d); float sp = pow(max(dot(n, hv), 0.), 22.);
-    col += lc * sp * seen * max(1. - m.rough, 0.) * .55;
-    // cold night from above-left
-    vec3 md = normalize(vec3(-.32, .72, .62));
-    col += m.color * COLD * clamp(dot(n, md) * .65 + .35, 0., 1.) * .58;
-    float rim = pow(1. - clamp(dot(n, -d), 0., 1.), 3.);
-    col += COLD * rim * (.05 + .13 * m.thin) * (1. - uDawn * .5);
-    // sky light from the town (cold when windows are dark, amber when they wake)
-    vec3 amb = mix(COLD * .25, WARM2 * .32, uTownAmb);
-    col += m.color * amb;
-    // first sun
-    if (uDawn > .001) {
-      vec3 sd = normalize(vec3(-.62, .42, .66)); float df = clamp(dot(n, sd), 0., 1.);
-      col += m.color * DAWN * (df * 1.30 + .16) * uDawn;
+  vec3 f = normalize(uLook - uCam), r = normalize(cross(f, vec3(0, 1, 0))), u = cross(r, f), d = normalize(uv.x * r + uv.y * u + uLens * f);
+  vec3 sharp = uCam + d * uFocus / dot(d, f); float a = 6.2832 * rnd(), q = uBlur * sqrt(rnd());
+  vec3 o = uCam + q * (cos(a) * r + sin(a) * u), sum = vec3(0), k = vec3(1), lamp = lampColor(); d = normalize(sharp - o);
+  vec3 viewD = d;
+
+  bool mirror = true;
+  for (int bounce = 0; bounce < 2; bounce++) {                                   // 0 = what the camera sees, 1 = light that comes back from other things
+    float far = bounce == 0 ? 24. : 7.; vec2 hit = march(o, d, far, bounce == 0 ? 220 : 50); float t = hit.x, clear = exp(-t * FOG);
+    if (bounce == 0) {
+      sum += sparks(o, d, t);
+      // Light in the fog: pick one point near the key on this line, and ask if the key sees it.
+      float near = dot(uLight - o, d), D = length(o + d * near - uLight) + .02, A = atan(-near / D), B = atan((t - near) / D), s = near + D * tan(mix(A, B, rnd()));
+      sum += lamp * FOG * .035 * (B - A) / D * exp(-s * FOG) * shadow(o + d * s, uLight);
     }
-    col = mix(fogc, col, exp(-max(t - 1.6, 0.) * FOG));
-    col += sparks(o, d, t);
+    sum += k * sky(d) * (1. - clear); k *= clear;
+    if (hit.y < .5) { sum += k * sky(d); break; }
+    vec3 p = o + d * t, n = normal(p, t); Mat m = material(p, n, hit.y); n = m.n;
+    if (mirror) sum += k * min(m.emit, bounce == 0 ? vec3(99) : vec3(6));
+
+    // the warm key: soft shadow, light through thin things, a wet highlight
+    vec3 l = uLight + .07 * around(vec3(0)) - p; float r2 = dot(l, l) + .015; l /= sqrt(dot(l, l));
+    float face = dot(n, l), wrap = .35 * m.thin, lit = max((face + wrap) / (1. + wrap), 0.) / (1. + wrap), back = m.thin * max(-face, 0.) * .55;
+    if (lit + back > 0.) {
+      float seen = shadow(p + n * .012 * sign(face + .001), uLight + .06 * around(vec3(0))); vec3 h = normalize(l - d); float g = m.rough * m.rough + .002, nh = max(dot(n, h), 0.), v = nh * nh * (g * g - 1.) + 1.;
+      vec3 light = lamp / r2; vec3 soft = mix(vec3(1), vec3(1.15, .85, .7), m.thin * smoothstep(.5, .0, face));
+      sum += k * min(light * m.color * soft * (lit * seen + back * mix(.35, 1., seen)) / 3.1416, vec3(bounce == 0 ? 20. : 1.2));
+      if (m.rough > .1) sum += k * min(light * seen * max(face, 0.) * m.wet * g * g / (3.1416 * v * v) * .3, vec3(8));
+    }
+
+    // the cold moon from above-left, the town's fill, and the first sun (direct on the seen surface)
+    if (bounce == 0) {
+      vec3 md = normalize(vec3(-.32, .72, .62));
+      float mf = max(dot(n, md), 0.);
+      float mseen = mf > 0. ? shadow(p + n * .015, p + n * .015 + md * 7.) : 0.;
+      sum += k * m.color * COLD * (mf * .55 * mseen + .10 + .12 * max(dot(n, vec3(0, 1, 0)), 0.)) * (.90 + .10 * uDawn);
+      vec3 townDir = normalize(vec3(0., .30, -1.));
+      float tw = max(dot(n, -townDir), 0.) * .7 + .3;
+      sum += k * m.color * WARM2 * uTownAmb * (.22 * tw + .08);
+      if (uDawn > .001) {
+        vec3 sd = normalize(vec3(-.58, .40, .70));
+        float df = max(dot(n, sd), 0.);
+        float dseen = df > 0. ? shadow(p + n * .015, p + n * .015 + sd * 7.) : 0.;
+        sum += k * m.color * DAWN * uDawn * (df * 1.55 * (.65 + .35 * dseen) + .10);
+      }
+    }
+
+    // where does this point get the rest of its light: from a mirror direction, or from everywhere
+    float fresnel = m.wet + (1. - m.wet) * pow(1. - max(dot(n, -d), 0.), 5.) * max(1. - m.rough * 1.2, 0.), pick = clamp(fresnel * 1.5, .12, .85);
+    mirror = rnd() < pick;
+    if (mirror) { k *= fresnel / pick; d = normalize(reflect(d, n) + m.rough * m.rough * around(vec3(0))); mirror = m.rough <= .3; }
+    else { k *= m.color / (1. - pick); d = around(n); }
+    if (dot(d, n) < 0.) d = reflect(d, n);
+    o = p + n * .006;
   }
   // the sun is just outside the frame, at the left, and its light fills the dust
-  if (uDawn > .001) { vec3 sp = normalize(vec3(-3.3, 2.5, 3.4) - uCam); float k = max(dot(d, sp), 0.); col += DAWN * uDawn * (pow(k, 7.) * .20 + pow(k, 40.) * .55); }
-  result = vec4(min(col * uExpose, vec3(40.)), 1);
+  if (uDawn > .001) { vec3 sp = normalize(vec3(-3.3, 2.5, 3.4) - uCam); float sk = max(dot(viewD, sp), 0.); sum += DAWN * uDawn * (pow(sk, 7.) * .20 + pow(sk, 40.) * .55); }
+  result = vec4(min(sum * uExpose, vec3(40.)), 1);
 }
 </script>
 
