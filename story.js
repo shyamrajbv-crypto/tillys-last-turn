@@ -198,7 +198,7 @@ export function start(ground, words) {
     [T.bravest - .08, idleL(t)], [T.bravest + .10, braveL(t)], [T.knows + .35, braveL(t)],
     [T.takes - .25, idleL(t)], [T.takes - .02, keyGrip(t, -1)], [41.15, keyGrip(t, -1)],
     [41.70, idleL(t)], [42.25, idleL(t)], [42.85, dropL(t)], [T.ticks - .25, dropL(t)],
-    [T.ticks + .10, bodyPt(t, [-.24, .74, .31])], [T.ticks + .80, bodyPt(t, [-.25, .72, .31])], [length, bodyPt(t, [-.26, .70, .31])]
+    [T.ticks + .10, bodyPt(t, [-.215, .78, .35])], [T.ticks + .80, bodyPt(t, [-.195, .80, .352])], [length, bodyPt(t, [-.185, .81, .352])]
   ]);
   const twist = t => [.035 + .022 * Math.sin((t - T.tries) * 9), .05 + .02 * Math.sin((t - T.tries) * 9 + 1), .12];
   const handR = t => mix(t, [

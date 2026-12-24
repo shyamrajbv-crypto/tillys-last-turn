@@ -87,7 +87,7 @@ void main() {
         vec3 sd = normalize(vec3(-.58, .40, .70));
         float df = max(dot(n, sd), 0.);
         float dseen = df > 0. ? shadow(p + n * .015, p + n * .015 + sd * 7.) : 0.;
-        sum += k * m.color * DAWN * uDawn * (df * .82 * (.68 + .32 * dseen) + .04);
+        sum += k * m.color * DAWN * vec3(1., .88, .70) * uDawn * (df * .68 * (.68 + .32 * dseen) + .03);
       }
     }
 
