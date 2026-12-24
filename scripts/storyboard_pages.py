@@ -101,7 +101,7 @@ for pi, chunk in enumerate(pages):
     t0 = int(os.path.basename(chunk[0])[:4]) / FPS
     t1 = int(os.path.basename(chunk[-1])[:4]) / FPS
     d.text((M, 30), "TILLY'S LAST TURN  ·  storyboard", font=f_head, fill=GOLD)
-    sub = f"page {pi + 1} of {len(pages)}  ·  {t0:.2f} – {t1:.2f} s  ·  9:16  ·  1080 × 1920 final  ·  {len(files)} frames / 24 fps"
+    sub = f"page {pi + 1} of {len(pages)}  ·  {t0:.2f} - {t1:.2f} s  ·  9:16  ·  1080 x 1920 final  ·  {len(files)} frames / 24 fps"
     d.text((page_w - M - d.textlength(sub, font=f_sub), 38), sub, font=f_sub, fill=DIM)
     d.line((M, 84, page_w - M, 84), fill=EDGE, width=2)
     for i, f in enumerate(chunk):
