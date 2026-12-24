@@ -1,0 +1,29 @@
+name: Probe renderer
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Environment
+        run: |
+          set +e
+          nproc; lscpu | grep -E 'Model name|CPU\(s\)|Thread|Core|Flags' | head -6
+          which Xvfb xvfb-run glxinfo vulkaninfo google-chrome google-chrome-stable chromium chromium-browser 2>&1
+          google-chrome --version 2>&1; google-chrome-stable --version 2>&1
+          ls /usr/lib/x86_64-linux-gnu/dri 2>&1 | head -20
+          ls /usr/share/vulkan/icd.d 2>&1
+          dpkg -l | grep -Ei 'mesa|vulkan|xvfb|libegl|libgl' | awk '{print $2, $3}' | head -30
+      - name: Install software GL stack
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libgl1-mesa-dri libglx-mesa0 mesa-utils vulkan-tools >/dev/null
+          echo installed
+      - name: Vulkan and GL info
+        run: |
+          set +e
+          vulkaninfo --summary 2>&1 | head -30
+          xvfb-run -a -s "-screen 0 1280x1920x24" glxinfo -B 2>&1 | head -20
